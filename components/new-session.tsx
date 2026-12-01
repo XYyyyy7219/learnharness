@@ -79,6 +79,7 @@ export function DraftShell({
 	startError = false,
 	setupCta,
 	mode = "teach",
+	textbook = false,
 	picks = [],
 	onOpenPicker,
 	onClearPicks,
@@ -93,6 +94,7 @@ export function DraftShell({
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
 	mode?: "teach" | "practice";
+	textbook?: boolean;
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -182,6 +184,8 @@ export function DraftShell({
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+										: textbook
+											? "Share your textbook or lesson topic. You can preview first or ask to start teaching."
 											: "The teacher will open by probing what you already know."
 									}
 								/>
@@ -239,7 +243,11 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSession({ initialConfigured, mode = "teach", textbook = false }: {
+	initialConfigured: boolean;
+	mode?: "teach" | "practice";
+	textbook?: boolean;
+}) {
 	const router = useRouter();
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
@@ -337,6 +345,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				textbook={textbook}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}

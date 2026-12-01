@@ -331,8 +331,11 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 	const lines: string[] = [];
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
-		if (role === "user") {
-			lines.push(`[LEARNER] ${citationsToReadableText((m as { content: string }).content)}`);
+		if (m.role === "user") {
+			const text = typeof m.content === "string" ? m.content : m.content.map(block =>
+				block.type === "text" ? block.text : "[learner image; see original submission]"
+			).join("\n");
+			lines.push(`[LEARNER] ${citationsToReadableText(text)}`);
 		} else if (role === "assistant") {
 			const assistant = m as AssistantMessage;
 			const blocks: string[] = [];
@@ -346,7 +349,7 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 		} else if (role === "toolResult") {
 			const result = m as ToolResultMessage;
 			const text = result.content
-				.map((c) => (c.type === "text" ? c.text : JSON.stringify(c)))
+				.map((c) => (c.type === "text" ? c.text : "[image; see original result]"))
 				.join("\n");
 			lines.push(
 				`[RESULT for ${result.toolName}${result.isError ? " (error)" : ""}] ${
@@ -420,6 +423,8 @@ ${planSection}
 
 ## The current moment
 What is happening RIGHT NOW at the cut: any question or problem awaiting the learner's answer, any commitment the agent has made that a later turn must honor, and the immediate next step.
+
+When present, preserve the active learning mode, book/edition/page, coverage of each example, separate A/B/C answer evidence, deferred assessments and outstanding questions. Keep the problem, last submitted step, unfinished images/parts, requested hint ceiling, help already given and reference-answer visibility. For an open mock exam retain its exact questions, points, rubric and submission state without solving it. Distinguish source text, attempts and assistance.
 
 Rules: no praise, no filler, no speculation beyond the transcript. Every claim about the learner must be traceable to what they actually said or answered. Keep every identifier (proposition ids, node ids, file paths) exact.
 

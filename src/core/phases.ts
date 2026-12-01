@@ -14,6 +14,7 @@
 
 import { posedPluginQuestionOfPart } from "./tool-parts.ts";
 import { readPluginQuestionMessageAnnotation } from "./plugin-questions.ts";
+import { confirmedLessonPositions, lessonPosition } from "./contracts/plan.ts";
 
 /** The three phases of a session, as the picker / header / dividers see them. */
 export type Phase3 = "probe" | "plan" | "teach";
@@ -38,11 +39,12 @@ function taggedNodeId(input: unknown): boolean {
 	);
 }
 
-function isTeachQuestionPart(part: PhaseMessage["parts"][number]): boolean {
+function isTeachingPart(part: PhaseMessage["parts"][number]): boolean {
 	if (part.pluginQuestion !== undefined) {
 		const snapshot = posedPluginQuestionOfPart(part);
 		return snapshot?.variant === "teach" && taggedNodeId(snapshot.input);
 	}
+	if (part.type === "tool-lesson_position") return part.state === "output-available" && !!lessonPosition(part.output);
 	return (part.type === "tool-quiz" || part.type === "tool-explain") && taggedNodeId(part.input);
 }
 
@@ -76,7 +78,7 @@ function advance(
 		// plan → teach via the first nodeId-tagged quizzing CALL — quiz OR
 		// explain, whichever mechanic the settings armed (both carry nodeId).
 		if (
-			phase === "plan" && isTeachQuestionPart(part)
+			phase === "plan" && isTeachingPart(part)
 		) {
 			phase = "teach";
 		}
@@ -109,7 +111,7 @@ export function teachStepIndex(
 			latest = i;
 			continue;
 		}
-		if (isTeachQuestionPart(part)) {
+		if (isTeachingPart(part)) {
 			// The call's governing step: 0–1 step-starts seen = the message's
 			// FIRST step → -1 (the divider belongs before the whole message);
 			// a later step → that step-start's index (the divider renders at
@@ -148,7 +150,9 @@ import { probeDoneResultIds, type LhMessage } from "./native-messages.ts";
 export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): Phase3 {
 	let phase: Phase3 = "probe";
 	const last = Math.min(upToIndex ?? messages.length - 1, messages.length - 1);
-	const concluded = probeDoneResultIds(messages.slice(0, last + 1));
+	const prefix = messages.slice(0, last + 1);
+	const concluded = probeDoneResultIds(prefix);
+	const positions = confirmedLessonPositions(prefix);
 	for (let i = 0; i <= last; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
@@ -165,8 +169,7 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 					}
 					if (
 						block.type === "toolCall" &&
-						(block.name === "quiz" || block.name === "explain") &&
-						taggedNodeId(block.arguments)
+						(positions.has(block) || ((block.name === "quiz" || block.name === "explain") && taggedNodeId(block.arguments)))
 					) {
 						phase = "teach";
 						break;
