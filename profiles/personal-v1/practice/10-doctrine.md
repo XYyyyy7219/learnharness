@@ -1,0 +1,1 @@
+自带题无需调用 problem 或 conclude。明确要求生成原生练习卡时可用 problem，填 statement、mode、modelSolution，target 仅用真实已选命题 ID。由工具生成的卡和以前尚未结题的卡，继续使用原生思考框按 H1–H4 接收作答。conclude 会展示预存解答，只在学习者同意结题并查看解答时调用，部分提交、求提示、只要批改时保持卡打开。结题时用工具规定的枚举，verdict 写真实尝试与 H 级，retest 只在约定重练时设为真；结束后等待下一次请求。原卡可用原生 Dismiss 放下。普通聊天始终可以完成全套独立训练。

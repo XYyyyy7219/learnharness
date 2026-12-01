@@ -40,11 +40,18 @@ const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
  *  truth contract, and the thinking-fields doctrine are ONE law across
  *  every agent. The question/confidence/file mechanics stay out
  *  (practice has no such tools). */
-const PRACTICE_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-side-conversations.md", "40-formatting.md"];
+const PRACTICE_SHARED_FRAGMENTS = ["05-learning-modes.md", "10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-side-conversations.md", "40-formatting.md"];
+
+/** This optional segment enables the matching textbook handoff and position tool.
+ * Its factory source is empty. As with composition, both switch and file matter. */
+export function learningModesEnabled(switches?: Record<string, boolean>): boolean {
+	const key = "shared/05-learning-modes.md";
+	return switches?.[key] === true && Boolean(readPromptOverride(key)?.trim());
+}
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {
-	return path.join(PROMPTS_OVERRIDE_DIR, ...segmentPath.split("/"));
+	return path.join(/* turbopackIgnore: true */ PROMPTS_OVERRIDE_DIR, ...segmentPath.split("/"));
 }
 
 /** Read one override file, or null when absent/invalid — the composition
@@ -53,7 +60,7 @@ function overrideFileFor(segmentPath: string): string {
 export function readPromptOverride(segmentPath: string): string | null {
 	if (!isValidSegmentPath(segmentPath)) return null;
 	try {
-		return fs.readFileSync(overrideFileFor(segmentPath), "utf-8");
+		return fs.readFileSync(/* turbopackIgnore: true */ overrideFileFor(segmentPath), "utf-8");
 	} catch {
 		return null;
 	}

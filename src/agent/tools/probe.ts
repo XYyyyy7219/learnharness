@@ -46,13 +46,14 @@ function probeConcluded(messages: readonly LhMessage[]): boolean {
  * result) is also the construction seam: from that result on, every request
  * builds the TEACHER agent. Bare calls and refused results keep probing.
  */
-export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<any>> {
+export function probeDoneTool(ctx: ProbeDoneContext, textbook = false): Record<string, AgentTool<any>> {
 	return {
 		probe_done: {
 			name: "probe_done",
 			label: "probe_done",
-			description:
-				"Conclude the probing phase and hand off to the teaching phase. Call this ONCE, when the learner's " +
+			description: textbook
+				? "Hand the learner's request, source position and available evidence to the teacher. A direct teaching request is sufficient. Mark untested prerequisites as untested. Call once with no question open."
+				: "Conclude the probing phase and hand off to the teaching phase. Call this ONCE, when the learner's " +
 				"goal is clear and the evidence about their understanding is sufficient to choose a starting point and " +
 				"plan a path. A topic request alone isn't that evidence. The input IS the learner assessment: for the " +
 				"strands the lesson depends on, report what the learner can reason from, how they connect the ideas, " +
@@ -79,7 +80,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
 				}
 				try {
-					ctx.deliver(buildProbeHandoffSteer(ctx.chatId));
+					const handoff = buildProbeHandoffSteer(ctx.chatId);
+					if (textbook) handoff.content = "接续学习者最近的实际请求、教材位置和已有作答。按当前学习模式进入预习、讲授、测评或解题；学习者已要求直接讲时当轮开始。";
+					ctx.deliver(handoff);
 				} catch (err) {
 					console.error(`[chat ${ctx.chatId}] probe handoff queueing failed:`, err);
 					// The handoff is recoverable-by-design (the next client message

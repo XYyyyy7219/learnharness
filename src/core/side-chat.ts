@@ -455,9 +455,15 @@ function problemMarkdown(args: { statement?: unknown } | undefined, open: boolea
  * tool traffic and scaffolding markers do not.
  */
 export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
+	return citationsToReadableText(learnerVisibleBlocks(messages, "retained").join("\n\n"));
+}
+
+/** The same visible transcript serves a named session resume. A full lookup
+ * reads original turns, including those before compaction, never its summary. */
+export function learnerVisibleBlocks(messages: readonly LhMessage[], span: "retained" | "full"): string[] {
 	const blocks: string[] = [];
 	let start = 0;
-	const marker = activeCompactionOf(messages);
+	const marker = span === "retained" ? activeCompactionOf(messages) : null;
 	if (marker) {
 		const kept = keptIndexFor(messages, marker);
 		if (kept >= 0) {
@@ -519,6 +525,10 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	for (const [offset, m] of messages.slice(start).entries()) {
 		if (m.role === "user") {
 			for (const text of userFacingTextOf(m.content)) blocks.push(`### Learner\n\n${text.trim()}`);
+			if (span === "full" && Array.isArray(m.content)) {
+				const images = m.content.filter(block => block.type === "image").length;
+				if (images) blocks.push(`### Learner\n\n[${images} 张图片，见原提交]`);
+			}
 		} else if (m.role === "assistant") {
 			const assistant = m as AssistantMessage;
 			for (const text of userFacingTextOf(assistant.content, failedOutputs)) blocks.push(`### Teacher\n\n${text.trim()}`);
@@ -565,7 +575,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			}
 		}
 	}
-	return citationsToReadableText(blocks.join("\n\n"));
+	return blocks;
 }
 
 // ─── the model turns ─────────────────────────────────────────────────────────
