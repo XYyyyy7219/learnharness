@@ -52,7 +52,7 @@ function runtime(): Runtime {
 	});
 	const installationErrors: Record<string, string> = Object.create(null);
 	const host = createPluginHost({
-		directory: pluginDirectory, core, appVersion: packageJson.version, installationErrors,
+		directory: pluginDirectory, core, appVersion: packageJson.learnHarnessCompatibilityVersion, installationErrors,
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
 		convertDocument: createPluginDocumentConverter().convert,
@@ -121,4 +121,4 @@ export async function getPluginQuestionTypeResolver(): Promise<Host["resolveQues
 }
 export const pluginTransport = createPluginTransport({ getHost: getPluginHost, directory: pluginDirectory });
 
-export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: packageJson.version, coreIds: core.ids });
+export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: packageJson.learnHarnessCompatibilityVersion, coreIds: core.ids });
