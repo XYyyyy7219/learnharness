@@ -34,7 +34,7 @@ function withPayload(test: (fixture: {
 		write(path.join("scripts", "build-server.mjs"), source);
 		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
 		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
-		write("package.json", JSON.stringify({ version: "0.4.1", learnHarnessCompatibilityVersion: "0.4.1" }));
+		write("package.json", JSON.stringify({ version: "0.4.1" }));
 		write("LICENSE", "AGPL-3.0-only fixture");
 		write("core-plugins.json", fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8"));
 		write("scripts/build-core-plugins.mjs", fs.readFileSync(new URL("../scripts/build-core-plugins.mjs", import.meta.url), "utf8"));

@@ -1,14 +1,13 @@
 {
-	"name": "learnharness-personal",
-	"version": "0.8.0-personal.1",
-	"learnHarnessCompatibilityVersion": "0.8.0",
+	"name": "learnharness",
+	"version": "0.8.0",
 	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "Amos Blomqvist",
 		"email": "255718537+amosblomqvist@users.noreply.github.com"
 	},
 	"homepage": "https://github.com/amosblomqvist/learnharness",
-	"desktopName": "learnharness-personal.desktop",
+	"desktopName": "learnharness.desktop",
 	"description": "An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.",
 	"type": "module",
 	"private": true,
