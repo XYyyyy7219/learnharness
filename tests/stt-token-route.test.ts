@@ -55,7 +55,7 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 503);
 		assert.equal(fetchCalled, false);
-		assert.match(body.message ?? "", /No DEEPGRAM_API_KEY/);
+		assert.match(body.message ?? "", /未设置 DEEPGRAM_API_KEY/);
 	});
 
 	it("returns 502 with actionable Member-role guidance on upstream 403 JSON (no raw JSON dump)", async () => {
@@ -71,9 +71,9 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
-		assert.match(body.message, /403 Forbidden/);
+		assert.match(body.message, /403/);
 		assert.match(body.message, /Member 或更高权限/);
-		assert.match(body.message, /Deepgram console/i);
+		assert.match(body.message, /Deepgram 控制台/);
 		assert.doesNotMatch(body.message, /"err_code"|\{/);
 	});
 
@@ -90,9 +90,9 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
-		assert.match(body.message, /403 Forbidden/);
+		assert.match(body.message, /403/);
 		assert.match(body.message, /Member 或更高权限/);
-		assert.match(body.message, /Deepgram console/i);
+		assert.match(body.message, /Deepgram 控制台/);
 		assert.doesNotMatch(body.message, /\{/);
 	});
 
@@ -127,8 +127,8 @@ describe("GET /api/stt/token", () => {
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
 		assert.match(body.message, /401/);
-		assert.match(body.message, /replace it if invalid or revoked/i);
-		assert.match(body.message, /Settings → Providers → Dictation/);
+		assert.match(body.message, /替换无效或已撤销的密钥/);
+		assert.match(body.message, /设置 → 提供方 → 听写/);
 		assert.doesNotMatch(body.message, /"err_code"|\{/);
 	});
 
@@ -144,7 +144,7 @@ describe("GET /api/stt/token", () => {
 		const body = (await res.json()) as { message?: string };
 
 		assert.equal(res.status, 502);
-		assert.equal(body.message, `Deepgram token grant failed (500): ${"upstream exploded".repeat(20).slice(0, 200)}`);
+		assert.equal(body.message, `Deepgram 授权失败 (500): ${"upstream exploded".repeat(20).slice(0, 200)}`);
 	});
 
 	it("returns 502 when upstream 200 omits access_token", async () => {
@@ -155,7 +155,7 @@ describe("GET /api/stt/token", () => {
 		const body = (await res.json()) as { message?: string };
 
 		assert.equal(res.status, 502);
-		assert.equal(body.message, "Deepgram grant returned no token");
+		assert.equal(body.message, "Deepgram 返回的响应缺少听写授权");
 	});
 
 	it("returns 502 when fetch throws a network error", async () => {
@@ -168,7 +168,7 @@ describe("GET /api/stt/token", () => {
 		const body = (await res.json()) as { message?: string };
 
 		assert.equal(res.status, 502);
-		assert.equal(body.message, "Deepgram unreachable");
+		assert.equal(body.message, "无法访问 Deepgram");
 	});
 
 	it("returns 200 with token when upstream 200 includes access_token", async () => {
