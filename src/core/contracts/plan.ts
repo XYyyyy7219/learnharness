@@ -72,6 +72,13 @@ export interface DerivedPlanStatuses {
 	visited: ReadonlySet<string>;
 }
 
+/** Only a validated location moves the map. Failed, streaming or rejected
+ * tool calls cannot promote a node to the current reading position. */
+export function lessonPosition(output: unknown): string | undefined {
+	const value = output as { ok?: unknown; nodeId?: unknown } | null;
+	return value?.ok === true && typeof value.nodeId === "string" && value.nodeId ? value.nodeId : undefined;
+}
+
 /** Statuses of a node: the derived view the plan panel should render. */
 export function derivedNodeStatus(statuses: DerivedPlanStatuses, nodeId: string): PlanNodeStatus {
 	if (statuses.current === nodeId) return "current";
@@ -85,6 +92,11 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
 	// duplicates collapsed (several checks on one node = one stay on it)
 	for (const m of messages) {
 		for (const part of m.parts) {
+			if (part.type === "tool-lesson_position" && part.pluginQuestion === undefined) {
+				const position = part.state === "output-available" ? lessonPosition(part.output) : undefined;
+				if (position && ids.has(position) && runs.at(-1) !== position) runs.push(position);
+				continue;
+			}
 			// Either quizzing tool (quiz/explain) tags position — the mechanic
 			// is a settings switch; the fold recognizes both (owner 2026-09-27).
 			const snapshot = posedPluginQuestionOfPart(part);
@@ -130,11 +142,35 @@ import type { LhMessage } from "../native-messages.ts";
 import { posedPluginQuestionOfPart } from "../tool-parts.ts";
 import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 
+/** Bind each receipt to its actual call. Providers can reuse an id on a
+ * later turn, including on a retry that never reached the tool. */
+export function confirmedLessonPositions(messages: readonly LhMessage[]): Map<object, string> {
+	const positions = new Map<object, string>();
+	const pending = new Map<string, { nodeId: string; block: object }>();
+	for (const message of messages) {
+		if (message.role === "assistant") {
+			pending.clear();
+			if (message.stopReason === "aborted" || message.stopReason === "error") continue;
+			for (const block of message.content) {
+				if (block.type !== "toolCall" || block.name !== "lesson_position") continue;
+				const nodeId = block.arguments?.nodeId;
+				if (typeof nodeId === "string") pending.set(block.id, { nodeId, block });
+			}
+		} else if (message.role === "toolResult" && message.toolName === "lesson_position") {
+			const call = pending.get(message.toolCallId);
+			if (call && !message.isError && lessonPosition(message.details) === call.nodeId) positions.set(call.block, call.nodeId);
+			pending.delete(message.toolCallId);
+		} else if (message.role === "user") pending.clear();
+	}
+	return positions;
+}
+
 /** The same derivation over the NATIVE record: quiz CALLS only (any state —
  *  a dangling call still moves position; results feed nothing). */
 export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[]): DerivedPlanStatuses {
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = [];
+	const positions = confirmedLessonPositions(messages);
 	for (const m of messages) {
 		if ((m as { role?: string }).role !== "assistant") continue;
 		const content = (m as { content?: unknown }).content;
@@ -142,6 +178,11 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 		for (const [contentIndex, block] of (content as Array<{ type?: string; name?: string; arguments?: unknown }>).entries()) {
 			const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 			if (block.type !== "toolCall") continue;
+			if (annotation.status === "absent" && block.name === "lesson_position") {
+				const position = positions.get(block);
+				if (position && ids.has(position) && runs.at(-1) !== position) runs.push(position);
+				continue;
+			}
 			if (annotation.status !== "absent" ? annotation.status !== "posed" || annotation.snapshot.variant !== "teach" : block.name !== "quiz" && block.name !== "explain") continue;
 			const input = annotation.status === "posed" ? annotation.snapshot.input : block.arguments;
 			const nodeId = (input as { nodeId?: unknown } | undefined)?.nodeId;

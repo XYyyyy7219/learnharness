@@ -479,12 +479,14 @@ function abortText(kind: JobKind): string {
 // pump fires it once the prober's turn ends (gates + grace). It carries no
 // artifact — the assessment it references is durable in the transcript as
 // the probe_done tool result. Deterministic id per chat: exactly one
-// handoff, idempotent re-delivery. The marker's content is HANDOFF_TEXT
-// (core/contracts/chat.ts — single source); the UI renders the quiet
+// handoff, idempotent re-delivery. The marker carries the default or
+// textbook instructions; the UI renders the quiet
 // system line off the customType. Nothing human-looking is persisted, ever.
 
-export function buildProbeHandoffSteer(chatId: string): SteerMessage {
-	return newHandoffMessage(chatId);
+export function buildProbeHandoffSteer(chatId: string, textbook = false): SteerMessage {
+	const steer = newHandoffMessage(chatId);
+	if (textbook) steer.content = "接续学习者最近的实际请求、教材位置和已有作答。按当前学习模式进入预习、讲授、测评或解题；学习者已要求直接讲时当轮开始。";
+	return steer;
 }
 
 /** True when the transcript already carries this steer — idempotent

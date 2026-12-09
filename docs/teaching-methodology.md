@@ -2,6 +2,8 @@
 
 *(Owner theory, formulated 2026-09-24. This document is the canonical theory layer — the system prompts are a compression of it. Scope: the theory itself, and what it demands of the implementation. Not an implementation spec.)*
 
+The optional textbook and independent problem-solving profile has its own [installation, behavior and verification notes](personal-learning-v1.md).
+
 ## 1. Two knowledge states
 
 A session is bounded by two states:

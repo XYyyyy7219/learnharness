@@ -72,7 +72,7 @@ describe("GET /api/stt/token", () => {
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
 		assert.match(body.message, /403 Forbidden/);
-		assert.match(body.message, /check that your API key has the Member role/i);
+		assert.match(body.message, /Member 或更高权限/);
 		assert.match(body.message, /Deepgram console/i);
 		assert.doesNotMatch(body.message, /"err_code"|\{/);
 	});
@@ -91,7 +91,7 @@ describe("GET /api/stt/token", () => {
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
 		assert.match(body.message, /403 Forbidden/);
-		assert.match(body.message, /check that your API key has the Member role/i);
+		assert.match(body.message, /Member 或更高权限/);
 		assert.match(body.message, /Deepgram console/i);
 		assert.doesNotMatch(body.message, /\{/);
 	});
@@ -108,7 +108,7 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
-		assert.match(body.message, /check that your API key has the Member role/i);
+		assert.match(body.message, /Member 或更高权限/);
 		assert.ok(body.message.length <= 200);
 		assert.doesNotMatch(body.message, /verbose-code|verbose-message/);
 	});

@@ -18,19 +18,19 @@ import { keyValue } from "@/src/server";
 /** Map an upstream Deepgram /auth/grant non-OK response to an actionable client message. */
 function formatTokenGrantError(status: number, detail: string): string {
 	if (status === 403) {
-		return "Deepgram rejected token minting (403 Forbidden): check that your API key has the Member role (or higher) in the Deepgram console, as required to mint temporary dictation tokens.";
+		return "Deepgram 拒绝签发临时听写令牌（403）。请在 Deepgram 控制台检查 API 密钥是否具有 Member 或更高权限。";
 	}
 	if (status === 401) {
-		return "Deepgram rejected authentication (401): check your Deepgram API key in Settings → Providers → Dictation and replace it if invalid or revoked.";
+		return "Deepgram 身份验证失败（401）。请在设置 → 提供方 → 听写中核对密钥，并替换无效或已撤销的密钥。";
 	}
-	return `Deepgram token grant failed (${status}): ${detail.slice(0, 200)}`;
+	return `Deepgram 授权失败 (${status}): ${detail.slice(0, 200)}`;
 }
 
 export async function GET() {
 	const key = keyValue("DEEPGRAM_API_KEY");
 	if (!key) {
 		return Response.json(
-			{ message: "No DEEPGRAM_API_KEY — add it to auth.json (desktop) or .env.local (dev)." },
+			{ message: "未设置 DEEPGRAM_API_KEY。请在桌面版的 auth.json 或开发环境的 .env.local 中添加。" },
 			{ status: 503 },
 		);
 	}
@@ -50,10 +50,10 @@ export async function GET() {
 		}
 		const data = (await res.json()) as { access_token?: string };
 		if (!data.access_token) {
-			return Response.json({ message: "Deepgram grant returned no token" }, { status: 502 });
+			return Response.json({ message: "Deepgram 返回的响应缺少听写授权" }, { status: 502 });
 		}
 		return Response.json({ token: data.access_token });
 	} catch {
-		return Response.json({ message: "Deepgram unreachable" }, { status: 502 });
+		return Response.json({ message: "无法访问 Deepgram" }, { status: 502 });
 	}
 }

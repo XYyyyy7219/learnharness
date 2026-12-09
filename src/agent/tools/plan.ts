@@ -29,15 +29,14 @@ export interface PlanToolContext {
  *   - call it ONCE right after the probe concludes, to present the map (the
  *     LEARNER'S ACCEPTANCE of the presented plan, not this call, ends
  *     planning — docs/archive/probe-teach-split.md §4)
- *   - statuses (current / visited / upcoming) are DERIVED from the quiz
- *     nodeId tags the teacher fires (contracts.ts derivePlanStatuses) — the
- *     teacher never declares them, and there is no "done" bookkeeping
+ *   - statuses (current / visited / upcoming) are derived from question
+ *     tags and, for the textbook profile, validated lesson_position results.
+ *     Both locate a learner on the map without declaring mastery.
  *   - re-call it any time the map is wrong: the new block replaces the tree
  *     wholesale. Node slugs are permanent — the map tracks nothing between
  *     rewrites
  *   - checks name the node they assess (quiz nodeId, validated against the
- *     live tree at the call boundary) — that tag is the only thing statuses
- *     derive from
+ *     live tree at the call boundary)
  *
  * The former mutation tools (add/update/remove node/edge, set_current,
  * mark_done) are gone by design: restructuring is a rewrite, tracking is
@@ -59,13 +58,30 @@ const planInitInput = Type.Object({
 	}),
 });
 
-export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> {
+const positionInput = Type.Object({ nodeId: Type.String({ minLength: 1 }) });
+
+export function planTools(ctx: PlanToolContext, textbook = false): Record<string, AgentTool<any>> {
 	return {
+		...(textbook ? {
+			lesson_position: {
+				name: "lesson_position",
+				label: "Lesson position",
+				description: "Move the reading position to an existing plan node when teaching reaches it. This records location only, without assessing the learner.",
+				parameters: positionInput,
+				executionMode: "sequential" as const,
+				execute: serverExecute("lesson_position", positionInput, async ({ nodeId }) => {
+					const tree = ctx.chatStore.getChat(ctx.chatId)?.tree;
+					if (!tree?.nodes.some(node => node.id === nodeId)) return { ok: false, error: "Choose an existing nodeId from the current plan." };
+					return { ok: true, nodeId };
+				}),
+			},
+		} : {}),
 		plan_init: {
 			name: "plan_init",
 			label: "plan_init",
-			description:
-				"Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
+			description: textbook
+				? "Set or revise this session's textbook map using mermaid. Keep stable node ids. Use lesson_position to locate the current material independently of questions."
+				: "Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
 				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong (the new block replaces the old tree). " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
 				"`-->` edges meaning 'from must be understood before to' (chains fine). 5–15 nodes: a map, not a syllabus — one reasoning step per node, compress. " +

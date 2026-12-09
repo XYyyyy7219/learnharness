@@ -72,6 +72,7 @@ import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUser
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
+import { learningModesEnabled } from "../agent/prompt-segments.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -806,7 +807,7 @@ export function recoverStaleJobs(): void {
  * normal registry and wake gates still own delivery. */
 function restoreProbeHandoff(chatId: string, messages: LhMessage[]): QueuedSteer | undefined {
 	if (isTurnRunning(chatId) || !probeHandoffOwed(messages)) return;
-	const steer = buildProbeHandoffSteer(chatId);
+	const steer = buildProbeHandoffSteer(chatId, learningModesEnabled(effectiveSettings().agent.prompts));
 	if (steerDelivered(messages, steer.id)) return;
 	if ((state().queues.get(chatId) ?? []).some(entry => entry.steer.id === steer.id)) return;
 	// Queue before pumping so background jobs can share the wake, with the
