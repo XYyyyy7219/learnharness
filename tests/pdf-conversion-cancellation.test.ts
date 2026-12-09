@@ -29,7 +29,7 @@ function fakeDoc(getPage: (n: number) => Promise<PDFPageProxy>, numPages = 2): P
 }
 
 function emptyPage(number: number): PDFPageProxy {
-	return { pageNumber: number, getTextContent: async () => ({ items: [] }), getOperatorList: async () => ({ fnArray: [] }) } as unknown as PDFPageProxy;
+	return { pageNumber: number, cleanup: () => true, getTextContent: async () => ({ items: [] }), getOperatorList: async () => ({ fnArray: [] }) } as unknown as PDFPageProxy;
 }
 
 function assertNoListener(signal: AbortSignal) {
@@ -320,7 +320,7 @@ describe("documentToMarkdown cancellation checkpoints", () => {
 		const requested: number[] = [];
 		const doc = fakeDoc(async (n) => {
 			requested.push(n);
-			return { pageNumber: n, getTextContent: async () => { controller.abort(); return { items: [] }; } } as unknown as PDFPageProxy;
+			return { ...emptyPage(n), getTextContent: async () => { controller.abort(); return { items: [] }; } } as unknown as PDFPageProxy;
 		});
 		await assert.rejects(documentToMarkdown(doc, undefined, controller.signal), (error) => error === controller.signal.reason);
 		assert.deepEqual(requested, [1]);
@@ -332,8 +332,7 @@ describe("documentToMarkdown cancellation checkpoints", () => {
 		const started = deferred<void>();
 		const requested: number[] = [];
 		const doc = fakeDoc(async (n) => ({
-			pageNumber: n,
-			getTextContent: async () => ({ items: [] }),
+			...emptyPage(n),
 			getOperatorList: () => { requested.push(n); started.resolve(); return operators.promise; },
 		}) as unknown as PDFPageProxy);
 		const result = documentToMarkdown(doc, undefined, controller.signal);

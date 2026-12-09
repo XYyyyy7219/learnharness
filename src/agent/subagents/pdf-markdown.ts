@@ -33,11 +33,6 @@ interface Line {
 	x0: number;
 }
 
-interface PageScan {
-	page: PDFPageProxy;
-	lines: Line[];
-}
-
 type Block =
 	| { type: "heading"; level: 1 | 2 | 3; text: string }
 	| { type: "item"; depth: number; y: number; text: string }
@@ -154,7 +149,7 @@ function splitColumns(lines: Glyph[][]): Glyph[][] {
 	return lines;
 }
 
-async function scanPage(page: PDFPageProxy, signal?: AbortSignal): Promise<PageScan> {
+async function scanPage(page: PDFPageProxy, signal?: AbortSignal): Promise<Line[]> {
 	signal?.throwIfAborted();
 	const content = await page.getTextContent();
 	signal?.throwIfAborted();
@@ -164,8 +159,7 @@ async function scanPage(page: PDFPageProxy, signal?: AbortSignal): Promise<PageS
 		groups.at(-1)!.push(glyph);
 		if (glyph.hasEOL) groups.push([]);
 	}
-	const lines = splitColumns(groups).flatMap((group) => toLine(group) ?? []);
-	return { page, lines };
+	return splitColumns(groups).flatMap((group) => toLine(group) ?? []);
 }
 
 /** Whether a page without text draws a picture. Asked only of such pages: building the operator list
@@ -261,30 +255,34 @@ function toMarkdown(blocks: readonly Block[]): string {
 
 /** Convert the given pages (default: all). Formatting is page-local so search and selected reads agree.
  * Cancellation is checked around asynchronous page work, not during synchronous pdfjs/formatting work. */
-export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<PdfPage[]> {
+export async function documentToMarkdown(
+	doc: PDFDocumentProxy,
+	pageNumbers?: readonly number[],
+	signal?: AbortSignal,
+	options?: { detectImages?: boolean },
+): Promise<PdfPage[]> {
 	signal?.throwIfAborted();
 	const numbers = pageNumbers ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
-	const pages: PageScan[] = [];
+	const out: PdfPage[] = [];
 	for (const n of numbers) {
 		signal?.throwIfAborted();
 		const page = await doc.getPage(n);
 		signal?.throwIfAborted();
-		pages.push(await scanPage(page, signal));
-	}
-	const out: PdfPage[] = [];
-	for (const p of pages) {
-		signal?.throwIfAborted();
-		const number = p.page.pageNumber;
-		if (!p.lines.length) {
-			out.push({ kind: (await drawsImage(p.page, signal)) ? "image-only" : "empty", number });
-			continue;
+		try {
+			const lines = await scanPage(page, signal);
+			const number = page.pageNumber;
+			if (!lines.length) {
+				const imageOnly = options?.detectImages !== false && await drawsImage(page, signal);
+				out.push({ kind: imageOnly ? "image-only" : "empty", number });
+				continue;
+			}
+			// Keep formatting page-local so search and selected reads agree.
+			const top = Math.max(...lines.map(roundSize));
+			const body = bodySize(lines.filter((line) => roundSize(line) < top)) || bodySize(lines);
+			out.push({ kind: "text", number, markdown: toMarkdown(toBlocks(titleFirst(lines, body), body)) });
+		} finally {
+			page.cleanup();
 		}
-		// Judge the body below the page's largest size (often its title), falling
-		// back to the page's dominant size for uniform text. Never depend on which
-		// other pages were requested: that would change title order and search lines.
-		const top = Math.max(...p.lines.map(roundSize));
-		const body = bodySize(p.lines.filter((l) => roundSize(l) < top)) || bodySize(p.lines);
-		out.push({ kind: "text", number, markdown: toMarkdown(toBlocks(titleFirst(p.lines, body), body)) });
 	}
 	signal?.throwIfAborted();
 	return out;

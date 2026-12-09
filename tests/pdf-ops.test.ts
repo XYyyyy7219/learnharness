@@ -21,9 +21,24 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		assert.equal(info.pages.length, 3);
 		assert.equal(info.pages[0]!.page, 1);
 		assert.ok(info.pages.every((p) => p.text_length > 0));
-		assert.ok(info.mean_text_length > 0);
+		assert.ok(info.mean_text_length !== null && info.mean_text_length > 0);
 		// fixture has no images
 		assert.ok(info.pages.every((p) => p.image_count === 0));
+	});
+
+	it("triages a long PDF by page count and still searches and reads selected pages", async (t) => {
+		const file = path.join(os.tmpdir(), `pdf-ops-long-${process.pid}.pdf`);
+		t.after(() => fs.rmSync(file, { force: true }));
+		fs.writeFileSync(file, tinyPdf(Array.from({ length: 45 }, (_, index) => ({
+			runs: [{ text: index === 44 ? "Needle at the end" : "Ordinary page", x: 72, y: 700 }],
+		}))));
+		const info = await pdfInfo(file);
+		assert.equal(info.page_count, 45);
+		assert.equal(info.mean_text_length, null);
+		assert.deepEqual(info.pages, []);
+		await assert.rejects(pdfExtract(file, "all"), /at most 40 pages/);
+		assert.deepEqual((await pdfSearch(file, "Needle", { literal: true })).hits.map((h) => h.page), [45]);
+		assert.match(await pdfExtract(file, "45"), /^--- Page 45 ---\nNeedle at the end$/);
 	});
 
 	it("pdfExtract heads pages and honors the spec", async () => {

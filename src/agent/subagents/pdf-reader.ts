@@ -35,15 +35,17 @@ You operate in an isolated context. The task gives you the PDF path and the ques
 everything you know.
 
 Reading doctrine — always in this order:
-1. TRIAGE FIRST: call pdf_info. It returns page count plus per-page signals (text_length,
-   image_count, math_density). Never read or render anything before this.
+1. TRIAGE FIRST: call pdf_info. It returns page count. Per-page signals (text length,
+   image count, math density) are available only for documents of up to 40 pages.
 2. Pick a strategy by document size:
    - SHORT (≤ 10 pages): extract the full text; render every page that has meaningful
      math_density or images (you read equations and diagrams visually, not as extracted text).
    - MEDIUM (11-40 pages): extract promising pages; render only flagged pages (math- or
      image-heavy, or where extraction looks thin).
-   - LONG (> 40 pages): pdf_search for the question's key terms first; extract and render only
-     the pages that hit. Never read a long document front-to-back.
+   - LONG (> 40 pages): use the learner's PDF page range when known. Otherwise search the
+     text for the section title or key terms, then extract and render relevant pages only.
+     For a contents or chapter map, read the opening contents pages, not the entire book.
+     When text search misses an image-only section, render a few likely pages to locate it.
 3. When the extracted text of a page looks math- or diagram-heavy, or garbled, RENDER that
    page and read it visually before drawing conclusions from it.
 4. Render DPI guidance: 100 for text-dominant pages, 150 the default, 200 for dense small
@@ -89,7 +91,7 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 	return {
 		pdf_info: {
 			name: "pdf_info",
-			description: "Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.",
+			description: "Get page count. PDFs up to 40 pages also get per-page text, image, and math signals. ALWAYS call this first.",
 			parameters: Type.Object({}),
 		},
 		pdf_extract: {
@@ -129,7 +131,9 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 	const info = await pdfInfo(pdfPath);
 	const lines = [
 		`File: ${info.path}`,
-		`Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
+		info.mean_text_length === null
+			? `Pages: ${info.page_count}. Long PDF: no page rendering or image counting was performed. Use the supplied page range or search, and read only the relevant pages.`
+			: `Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
 		...info.pages.map(
 			(p) =>
 				`p${p.page}: len=${p.text_length} img=${p.image_count} math=${p.math_density.toFixed(2)}`,
@@ -139,8 +143,8 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 }
 
 /** pdf_extract's body: capped text extraction with the narrow-the-spec notice. */
-async function pdfExtractText(pdfPath: string, pages: string): Promise<string> {
-	const text = await pdfExtract(pdfPath, pages);
+async function pdfExtractText(pdfPath: string, pages: string, signal?: AbortSignal): Promise<string> {
+	const text = await pdfExtract(pdfPath, pages, signal);
 	if (text.length > EXTRACT_CAP) {
 		return `${text.slice(0, EXTRACT_CAP)}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
 	}
@@ -271,9 +275,10 @@ export async function runPdfReaderAgent(
 					} else if (call.name === "pdf_extract") {
 						const spec = String(args.pages ?? "all");
 						opts.onActivity?.(`pdf_extract: ${spec}`);
-						const r = await pdfExtractText(pdfPath, spec);
+						const r = await pdfExtractText(pdfPath, spec, opts.abortSignal);
 						toolResults.push(toolText(call.id, call.name, String(r)));
-						for (const p of specNumbers(spec, Infinity)) {
+						for (const match of r.matchAll(/^--- Page (\d+) ---$/gm)) {
+							const p = Number(match[1]);
 							consulted.add(p);
 							read.add(p);
 						}
@@ -285,9 +290,9 @@ export async function runPdfReaderAgent(
 						// Direct call (not the tool's execute): the loop needs the hits'
 						// pages — a hit's context lines ARE consultation, so they join
 						// the citation set (the unread-finish gate counts them).
-						const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
-						for (const h of hits) consulted.add(h.page);
+						const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal, signal: opts.abortSignal });
 						const cap = hits.slice(0, 40);
+						for (const h of cap) consulted.add(h.page);
 						const body =
 							cap.length === 0
 								? "No hits."

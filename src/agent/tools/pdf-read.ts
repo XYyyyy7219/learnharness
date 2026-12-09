@@ -72,7 +72,7 @@ export interface PdfFetchSummary {
 	url: string;
 	page_count: number;
 	size_class: "short" | "medium" | "long";
-	mean_text_length: number;
+	mean_text_length: number | null;
 	flagged_pages: number[];
 }
 
@@ -100,7 +100,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 			label: "web_fetch_pdf",
 			description:
 				"Download a PDF from the web and triage it: returns its local path, page count, size class " +
-				"(short ≤10 pages, medium ≤40, long), and flagged (math/image-heavy) pages. " +
+				"(short ≤10 pages, medium ≤40, long), and flagged (math/image-heavy) pages for short and medium PDFs. " +
 				"Then read it with pdf_extract / pdf_search. Use when web_fetch reports a URL is a PDF.",
 			parameters: pdfFetchInput,
 			execute: serverExecute("web_fetch_pdf", pdfFetchInput, async ({ url }): Promise<PdfFetchSummary | string> => {
@@ -157,7 +157,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 			name: "pdf_info",
 			label: "pdf_info",
 			description:
-				"Triage a downloaded PDF: page count plus per-page signals (text_length, image_count, math_density).",
+				"Get the page count of a downloaded PDF, with per-page signals only for documents of up to 40 pages. For longer PDFs search the text or use a known page range.",
 			parameters: pdfPathInput,
 			execute: serverExecute("pdf_info", pdfPathInput, async ({ path: filePath }) => {
 				const scoped = scopedPath(dir, filePath);

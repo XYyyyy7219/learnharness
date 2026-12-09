@@ -115,8 +115,14 @@ const jobRunner = createJobRunner({
 	// override → slot → NOTHING — read FRESH per job (a settings PUT
 	// between dispatch and spawn lands); an empty chain flows through as
 	// undefined and the runner refuses the spawn honestly.
-	engineFor: (role) =>
-		resolveEngine(role),
+	engineFor: async (role) => {
+		// A recovered PDF job may be the first request after desktop startup.
+		if (role === "pdfReader") {
+			const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
+			if (spec && isSubscriptionProvider(spec.provider)) await refreshConnectionCatalog(spec.provider);
+		}
+		return resolveEngine(role);
+	},
 	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
 	// reads the resolved engine's provider and asks THIS check (the agent
 	// layer may not read the key store); a missing key refuses the spawn
