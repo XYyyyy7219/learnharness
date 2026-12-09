@@ -1,5 +1,7 @@
 # LearnHarness 个人教学规则 V1.0
 
+Windows 0.8.0 个人版的冲突处理、数据导入与回退步骤见[升级记录](personal-v080.md)。
+
 基准是 learn-windows 的 `feature/pi-v2.2-problem-solving`，提交 `d30fc8b0f6189828716b9e5653e415ed200a3a04`。核对了该提交的 `AGENTS.md`、两个技能完整文件，以及 V2.1、V2.2 的 PR 差异和测试说明。参考仓库在该提交未声明许可证，覆盖文件根据可观察的教学行为重新编写。LearnHarness 适配代码沿用项目的 AGPL-3.0-only。[V2.2 基准](https://github.com/XYyyyy7219/learn-windows/tree/d30fc8b0f6189828716b9e5653e415ed200a3a04) · [V2.1 PR](https://github.com/XYyyyy7219/learn-windows/pull/1) · [V2.2 PR](https://github.com/XYyyyy7219/learn-windows/pull/2) · [LearnHarness 许可证](../LICENSE)
 
 ## 使用
