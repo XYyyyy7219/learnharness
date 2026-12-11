@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "activity-heatmap",
+  "name": "学习活动热图",
+  "version": "1.0.0",
+  "minAppVersion": "0.6.0",
+  "description": "按年查看学习活动、活跃程度和连续学习纪录。插件以只读方式统计会话。",
+  "author": "Huskhd",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}

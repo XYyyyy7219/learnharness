@@ -1,0 +1,11 @@
+{
+  "name": "learnharness-activity-heatmap",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Huskhd",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}

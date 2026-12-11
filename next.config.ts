@@ -7,7 +7,7 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 const nextConfig: NextConfig = {
 	// Public build metadata only; no new runtime Electron version API.
 	env: { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage },
-	// Leave multipart headroom above the 25 MiB file allowance. This is a
+	// Leave multipart headroom above the 100 MiB PDF allowance. This is a
 	// proxy buffer, not a rejection gate: the import route also bounds reads,
 	// validates actual file bytes and handles incomplete multipart bodies.
 	experimental: { proxyClientMaxBodySize: MAX_IMPORT_BODY_BYTES },
@@ -72,6 +72,11 @@ const nextConfig: NextConfig = {
 	// caught it; unit tests run unbundled and never see it.
 	outputFileTracingIncludes: {
 		"*": [
+			// Prompt discovery and the personal edition replacements read markdown at runtime.
+			"src/agent/system-prompt.md",
+			"src/agent/prompts/{prober,teacher,practice,shared}/*.md",
+			"profiles/personal-v1/**/*.md",
+			"profiles/personal-v1/segments.json",
 			// The standalone trace omitted this entire runtime-imported directory
 			// in 0.3.0, so importing puppeteer-core failed before browser startup.
 			"node_modules/@puppeteer/browsers/lib/browser-data/**/*.js",

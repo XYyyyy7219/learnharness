@@ -15,11 +15,16 @@ Directory discovery accepts only filenames matching `^\d+-[\w.-]+\.md$` and sort
 
 The side-question base is not an editable segment (it is not listed in Settings); its shared appendix honors enabled overrides by the same keys the other agents use.
 
-Practice has its own base and doctrine. Its shared appendix is explicitly allowlisted in the loader: `10-voice.md`, `15-accuracy.md`, `16-mental-model.md`, `35-side-conversations.md` and `40-formatting.md`, in sorted order. Other shared fragments do **not** automatically enter practice. Adding a new shared fragment includes it in prober/teacher composition, but not practice unless the allowlist changes.
+Practice has its own base and doctrine. Its shared appendix is explicitly allowlisted in the loader and starts with `05-learning-modes.md`, followed by `10-voice.md`, `15-accuracy.md`, `16-mental-model.md`, `35-side-conversations.md` and `40-formatting.md`. Other shared fragments enter practice only when added to that allowlist.
 
 ## Overrides and defaults
 
-Source files are the default instructions. User override files mirror segment keys under [`PROMPTS_OVERRIDE_DIR`](../../../config.ts), normally `data/prompts/` (relocated by `LH_DATA_DIR`):
+The personal edition uses the files listed in `profiles/personal-v1/segments.json`
+as factory text for their matching slots. The edition text replaces the upstream
+text in place. An enabled user override still replaces the factory text for that
+slot. A disabled or missing user override uses the edition's factory text.
+
+User override files mirror segment keys under [`PROMPTS_OVERRIDE_DIR`](../../../config.ts), normally `data/prompts/` (relocated by `LH_DATA_DIR`):
 
 ```text
 system-prompt.md

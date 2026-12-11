@@ -36,6 +36,26 @@ test("core packages load directly, default disabled, and never create data or ev
 	assert.equal(fs.existsSync(path.join(f.directory, "official")), false, "no core installation copy");
 });
 
+test("packaged defaults respect explicit disable and never enable community code", async t => {
+	const f = fixture(t);
+	f.pkg("official", "core");
+	f.pkg("community", "community");
+	const options = { ...f.deps, core: { ...f.core, defaultEnabledIds: ["official", "community"] } };
+	const first = createPluginHost(options);
+	t.after(() => first.dispose());
+	await first.initialize();
+	assert.equal(first.list().find(p => p.id === "official")?.status, "active");
+	assert.equal(first.communityEnabled(), false);
+	await first.setCommunityEnabled(true);
+	assert.equal(first.list().find(p => p.id === "community")?.enabled, false);
+	await first.setEnabled("official", false);
+	await first.dispose();
+	const next = createPluginHost(options);
+	t.after(() => next.dispose());
+	await next.initialize();
+	assert.equal(next.list().find(p => p.id === "official")?.status, "disabled");
+});
+
 test("core activation uses separate writable data, pinned assets, and persisted explicit choices", async t => {
 	const f = fixture(t); const code = f.pkg("official", "core"); f.pkg("community", "community");
 	const before = fs.readdirSync(code).map(name => [name, fs.readFileSync(path.join(code, name), "utf8")]);
@@ -79,16 +99,16 @@ test("core provenance/configuration is captured, and replacing the core root wit
 	const ctx = await f.host.call("official", "context") as PluginBackendContext;
 	assert.equal(ctx.directory, code); assert.equal(ctx.dataDirectory, path.join(data, "official"));
 	assert.equal(f.host.list().find(p => p.id === "official")!.origin, "core");
-	const moved = path.join(f.root, "moved-code"); fs.renameSync(root, moved); fs.symlinkSync(moved, root);
+	const moved = path.join(f.root, "moved-code"); fs.renameSync(root, moved); fs.symlinkSync(moved, root, "junction");
 	assert.throws(() => f.host.asset("official", ["main.js"]), /unsafe plugin asset/);
 });
 
 test("core data and package symlinks fail closed without writing their targets", async t => {
 	for (const kind of ["package", "data-root", "data-id"] as const) {
 		const f = fixture(t); const code = f.pkg("official", "core"); const outside = path.join(f.root, `outside-${kind}`); fs.mkdirSync(outside);
-		if (kind === "package") { fs.rmSync(code, { recursive: true }); fs.symlinkSync(outside, code); }
-		else if (kind === "data-root") { fs.mkdirSync(path.dirname(f.core.dataDirectory), { recursive: true }); fs.symlinkSync(outside, f.core.dataDirectory); }
-		else { fs.mkdirSync(f.core.dataDirectory, { recursive: true }); fs.symlinkSync(outside, path.join(f.core.dataDirectory, "official")); }
+		if (kind === "package") { fs.rmSync(code, { recursive: true }); fs.symlinkSync(outside, code, "junction"); }
+		else if (kind === "data-root") { fs.mkdirSync(path.dirname(f.core.dataDirectory), { recursive: true }); fs.symlinkSync(outside, f.core.dataDirectory, "junction"); }
+		else { fs.mkdirSync(f.core.dataDirectory, { recursive: true }); fs.symlinkSync(outside, path.join(f.core.dataDirectory, "official"), "junction"); }
 		await f.host.initialize(); await f.host.setEnabled("official", true);
 		assert.equal(f.host.list().find(p => p.id === "official")!.status, "error", kind);
 		assert.deepEqual(fs.readdirSync(outside), [], kind);

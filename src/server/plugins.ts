@@ -26,10 +26,18 @@ import { compactionInFlight } from "./compaction.ts";
 
 export const pluginDirectory = path.join(/* turbopackIgnore: true */ PATHS.data, "plugins");
 // Explicitly staged by build-server, not discovered by Next's filesystem tracer.
+// Keep already installed copies under community opt-in and in their original
+// data directories. Only the two optional bundles may yield to a local install.
+const bundledDefaults = ["pdf-reader", "activity-heatmap"];
+const activeCoreIds = corePluginIds.filter(id =>
+	!bundledDefaults.includes(id) ||
+	!fs.existsSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ pluginDirectory, id, "dist", "manifest.json")),
+);
 const core = {
 	directory: path.join(/* turbopackIgnore: true */ PATHS.root, "core-plugins"),
 	dataDirectory: path.join(/* turbopackIgnore: true */ PATHS.data, "core-plugin-data"),
-	ids: corePluginIds,
+	ids: activeCoreIds,
+	defaultEnabledIds: bundledDefaults,
 };
 const coreData = { directory: core.dataDirectory, ids: core.ids };
 type Host = ReturnType<typeof createPluginHost>;

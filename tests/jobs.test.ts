@@ -44,6 +44,7 @@ import {
 	type VisualResult,
 	buildProbeHandoffSteer,
 } from "../src/core/contracts.ts";
+import { effectivePromptSegments } from "../src/agent/prompt-segments.ts";
 import { composeInstructions, createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { webTools } from "../src/agent/tools/web.ts";
@@ -1454,101 +1455,31 @@ describe("persistTurn (native history, Wave B)", () => {
 // ─── prompt composition hygiene (the README leak) ─────────────────────────────
 
 describe("prompt composition", () => {
-	it("loads ONLY numeric-prefix fragments — README.md never enters the system prompt", () => {
-		const instructions = composeInstructions("teacher");
-		assert.ok(!instructions.includes("Prompt fragments"), "README content must not leak");
-		assert.ok(!instructions.includes("Rules for adding a fragment"), "README content must not leak (rules)");
-		// every numeric fragment DOES compose, verbatim, after the base prompt
-		const base = fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
-		assert.ok(instructions.startsWith(base), "base prompt first");
-		for (const f of fs.readdirSync("src/agent/prompts").filter((f) => /^\d+-[\w.-]+\.md$/.test(f)).sort()) {
-			const body = fs.readFileSync(`src/agent/prompts/${f}`, "utf-8").trim();
-			assert.ok(instructions.includes(body), `fragment ${f} must compose verbatim`);
-		}
-	});
-
-	it("the question principles compose into the teacher prompt; the probe's quick-measurement revision landed", () => {
-		const teacher = composeInstructions("teacher");
-		// the T2a doctrine fragment (user-locked wording 2026-09-15): verbatim presence
-		for (const pin of [
-			"Answerable by reasoning from the session",
-			"Never just reciting your words back",
-			"Prefer problems that apply the knowledge",
-			"Catch confusion early, and make it nameable",
-		]) {
-			assert.ok(teacher.includes(pin), `teacher prompt lost the principle: ${pin}`);
-		}
-		// it loads in sorted fragment order: right after 20-teaching, before 30-jobs
-		assert.ok(
-			teacher.indexOf("Question principles") > teacher.indexOf("# Teach — one step at a time"),
-			"principles sit after the teaching loop",
-		);
-		// the prober's doctrine: the "no rush" framing is gone, quick measurement in
-		const prober = composeInstructions("prober");
-		assert.ok(!prober.includes("There is no rush"), "the old no-rush framing is retired");
-		assert.ok(
-			prober.includes("for the time and effort they spend answering"),
-			"the probe optimizes evidence for the learner's answering effort",
-		);
-		assert.ok(!prober.includes("Question principles"), "the teach-phase fragment never composes into the prober");
-	});
-
-	it("the predict-check cycle composes into the teacher; the craft chunk reaches BOTH agents (owner 2026-10-03)", () => {
-		const teacher = composeInstructions("teacher");
-		// the cycle doctrine (28-predictions.md) — teacher-only
-		assert.ok(teacher.includes("predict → teach → check"), "the cycle line is in");
-		assert.ok(teacher.includes('The prediction (`type: "predict"`)'), "the prediction role section is in");
-		assert.ok(teacher.includes("Skip the prediction"), "the skip rule is in");
-		assert.ok(teacher.includes('The check (`type: "check"`)'), "the check role section is in");
-		// the craft + thinking channels (shared/20-question-tools.md) — BOTH agents
-		const prober = composeInstructions("prober");
-		for (const [name, prompt] of [
-			["teacher", teacher],
-			["prober", prober],
-		] as const) {
-			assert.ok(prompt.includes("asymmetry"), `${name} carries the option craft (moved out of tool descriptions)`);
-			assert.ok(prompt.includes("TRANSCRIBED SPEECH"), `${name} reads dictated thinking leniently`);
-			assert.ok(prompt.includes("thinkingWhileReading"), `${name} knows the reading channel`);
-		}
-		// the cycle is teach-phase doctrine — it never composes into the prober
-		assert.ok(!prober.includes("predict → teach → check"), "the teaching cycle stays out of the prober");
-	});
-
-	it("the sources-v0 prompt lines compose: read/pdf doctrine in the teacher, the read line in the prober", () => {
-		const teacher = composeInstructions("teacher");
-		assert.ok(teacher.includes("Learner source files"), "the teacher carries the source-files section");
-		assert.ok(teacher.includes("brief with page citations"), "the pdf brief's citation duty is stated");
-		const prober = composeInstructions("prober");
-		assert.ok(prober.includes("the `read` tool can inspect it directly"), "the prober knows it can read learner files");
-	});
-
-	it("the sources-v1 shared fragment composes into BOTH agents (find/ls/grep doctrine)", () => {
-		for (const kind of ["teacher", "prober"] as const) {
+	it("includes each runtime fragment in order without leaking Markdown documentation", () => {
+		for (const kind of ["teacher", "prober", "practice"] as const) {
+			const segments = effectivePromptSegments(kind, {});
 			const instructions = composeInstructions(kind);
-			assert.ok(instructions.includes("## Learner files"), `${kind} carries the shared learner-files fragment`);
-			assert.ok(instructions.includes("find it yourself with `find`"), `${kind} knows to locate files itself`);
-			assert.ok(instructions.includes("home directory"), `${kind} knows the home-anchored path rule`);
+			const fragments = segments.map(segment => segment.sourceText.trim()).filter(Boolean);
+			assert.equal(instructions, fragments.join("\n\n---\n\n"));
+			assert.ok(segments.every(segment => segment.path === "system-prompt.md" || /\/\d+-[\w.-]+\.md$/.test(segment.path)));
+			assert.doesNotMatch(instructions, /# Prompt composition|Rules for adding a fragment/);
+			assert.ok(fragments.every(fragment => fragment.length <= 8_000));
+			assert.ok(instructions.length <= 60_000);
 		}
-		// the agent's OWN fragments compose before the shared appendix
-		// (the reorder's order rule, 2026-09-27: job and method lead)
-		const teacher = composeInstructions("teacher");
-		assert.ok(
-			teacher.indexOf("## Learner source files") < teacher.indexOf("## Learner files"),
-			"the teacher's own 40-jobs section precedes the shared learner-files fragment",
-		);
 	});
 
-	it("guards prompt size — no fragment can silently balloon (the README-leak class)", () => {
-		// The wave-1 leak: README.md (815 bytes / ~200 tokens) rode into every
-		// teacher turn until the numeric-prefix filter stopped it. This guard
-		// catches the sibling failure mode — an accidental dump pasted into a
-		// fragment. Thresholds: largest real fragment is 40-demos.md at ~3.2k
-		// chars; 8k is generous headroom. Composed total ≤ 60k chars.
-		for (const f of fs.readdirSync("src/agent/prompts").filter((f) => /^\d+-[\w.-]+\.md$/.test(f))) {
-			const body = fs.readFileSync(`src/agent/prompts/${f}`, "utf-8").trim();
-			assert.ok(body.length <= 8_000, `fragment ${f} is ${body.length} chars — over the 8k guard`);
+	it("keeps source verification and independent assessment in the appropriate roles", () => {
+		const teacher = composeInstructions("teacher");
+		const prober = composeInstructions("prober");
+		assert.match(teacher, /在每一题题号旁写出题源/);
+		assert.match(teacher, /学习者主动要求预测练习时才安排预测/);
+		assert.doesNotMatch(teacher, /predict → teach → check/);
+		assert.match(teacher, /PDF 用已启用的 pdf 工具查指定页、图和题面，要求给页码/);
+		assert.match(prober, /明确目标、已预习或要求直接讲时当轮调用 probe_done/);
+		for (const prompt of [teacher, prober]) {
+			assert.match(prompt, /可用 find、ls、grep 定位学习者指定的材料/);
+			assert.match(prompt, /普通对话用于开放作答、推导、分段及整卷/);
 		}
-		assert.ok(composeInstructions("teacher").length <= 60_000, "composed system prompt over the 60k guard");
 	});
 });
 

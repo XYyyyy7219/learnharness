@@ -48,7 +48,6 @@ after(() => {
 const { createPracticeAgent, createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { probeDoneTool } = await import("../src/agent/tools/probe.ts");
 const { SEND_TO_USER_TOOL, hasProbeDone, hasUnresolvedQuestion, endsInDismissal, newAnswerResult } = await import("../src/core/native-messages.ts");
-const { HANDOFF_TEXT } = await import("../src/core/contracts.ts");
 const { dismissAppends } = await import("../src/core/input-events.ts");
 const { dismissedAnswer } = await import("../src/core/question-core.ts");
 const { phaseAt3Lh } = await import("../src/core/phases.ts");
@@ -302,7 +301,8 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 				...(withQuestion ? [fauxAssistantMessage("Understood, moving on.")] : []),
 				...Array.from({ length: 2 }, (_, index): FauxResponseStep[] => [
 					(context) => {
-						planningContexts.push(context.messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes(HANDOFF_TEXT)));
+						const handoff = buildProbeHandoffSteer(chatId, true);
+						planningContexts.push(context.messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes(handoff.content)));
 						jobContexts.push(context.messages.some(message => message.role === "user" && JSON.stringify(message.content).includes(brief)));
 						return fauxAssistantMessage([
 							fauxToolCall("plan_init", { mermaid: "graph TD\n  secant[Secant slopes] --> tangent[Tangent slopes]\n" }, { id: index === 0 ? "plan" : "duplicate-plan" }),

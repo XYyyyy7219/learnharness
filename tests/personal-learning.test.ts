@@ -28,6 +28,26 @@ function profile(command: string) {
 	return execFileSync(process.execPath, ["scripts/learning-profile.mjs", command], { encoding: "utf8", stdio: "pipe" });
 }
 
+test("an empty profile composes V2.2 defaults without writing settings or prompt files", () => {
+	const preset = path.join(process.cwd(), "profiles", "personal-v1");
+	const manifest = JSON.parse(fs.readFileSync(path.join(preset, "segments.json"), "utf8")) as string[];
+	const seen = new Set<string>();
+	for (const kind of ["prober", "teacher", "practice"] as const) {
+		const segments = effectivePromptSegments(kind, {});
+		for (const segment of segments.filter(segment => manifest.includes(segment.path))) {
+			seen.add(segment.path);
+			assert.equal(segment.sourceText, fs.readFileSync(path.join(preset, segment.path), "utf8"));
+			assert.equal(segment.enabled, false);
+			assert.equal(segment.overrideText, null);
+		}
+		assert.match(composeInstructions(kind, {}), /独立解题（Problem Solving V2.2）/);
+	}
+	assert.deepEqual([...seen].sort(), [...manifest].sort());
+	assert.ok(learningModesEnabled({}));
+	assert.equal(fs.existsSync(settings), false);
+	assert.equal(fs.existsSync(path.join(scratch, "prompts")), false);
+});
+
 test("enable, compare, restore and refuse conflicting files without altering existing records", () => {
 	const prior = { version: 1, general: { autoUpdate: false }, agent: { prompts: { "teacher/55-images.md": true, "system-prompt.md": false } } };
 	fs.writeFileSync(settings, JSON.stringify(prior));
@@ -44,7 +64,7 @@ test("enable, compare, restore and refuse conflicting files without altering exi
 	assert.ok(learningModesEnabled(switches()));
 	profile("original");
 	assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), prior);
-	assert.equal(learningModesEnabled(switches()), false);
+	assert.ok(learningModesEnabled(switches()));
 	for (const kind of ["teacher", "prober", "practice"] as const) assert.equal(composeInstructions(kind, switches()), composeInstructions(kind));
 	const file = path.join(scratch, "prompts", "system-prompt.md");
 	const installed = fs.readFileSync(file);
@@ -93,7 +113,7 @@ test("an untested handoff and two native teaching positions advance both maps wi
 	assert.equal(phaseAt3(view), "teach");
 	assert.equal(reopened.messages.some(m => m.role === "toolResult" && ["quiz", "explain", "probe", "recall"].includes(m.toolName)), false);
 	profile("original");
-	assert.ok(!createTeacherAgent(ctx, { engine, promptSwitches: switches() }).state.tools.some(tool => tool.name === "lesson_position"));
+	assert.ok(createTeacherAgent(ctx, { engine, promptSwitches: switches() }).state.tools.some(tool => tool.name === "lesson_position"));
 });
 
 test("resume an exact paper before compaction and retain the order of image submissions without interpreting them", async () => {

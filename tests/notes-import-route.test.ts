@@ -242,7 +242,7 @@ for (const split of [false, true]) it(`server refuses actual file bytes over 25 
 	assert.equal(calls, 0);
 });
 
-it("server accepts exactly 25 MiB of files with multipart overhead below 26 MiB", async () => {
+it("server accepts exactly 25 MiB of text content plus multipart overhead", async () => {
 	let received = 0;
 	extraction.importNotes = async ({ text }) => { received = text.length; return { nodes: 0, chains: 0 }; };
 	const response = await POST(upload([{ name: "boundary.txt", bytes: new Uint8Array(MAX_IMPORT_BYTES).fill(0x61) }]));
@@ -256,8 +256,9 @@ for (const declared of [undefined, "1"]) it(`server bounds streamed body bytes w
 	let chunks = 0;
 	let cancelled = false;
 	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
+	const chunk = new Uint8Array(1024 * 1024);
 	const body = new ReadableStream<Uint8Array>({
-		pull(controller) { chunks++; controller.enqueue(new Uint8Array(1024 * 1024)); },
+		pull(controller) { chunks++; controller.enqueue(chunk); },
 		cancel() { cancelled = true; },
 	}, { highWaterMark: 0 });
 	const req = new Request("http://localhost/api/graph/import", { method: "POST", body, duplex: "half",

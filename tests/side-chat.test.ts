@@ -316,9 +316,10 @@ describe("side lesson document", () => {
 describe("side instructions", () => {
 	it("compose the side base with the shared voice/accuracy/formatting appendix", () => {
 		const prompt = composeSideChatInstructions();
+		assert.match(prompt, /未交整卷的模拟考试只澄清题面/);
 		assert.match(prompt, /## Side questions/);
 		assert.match(prompt, /OPEN question/);
-		assert.match(prompt, /## Voice/);
+		assert.match(prompt, /用中文，沿用学习者的术语/);
 		assert.match(prompt, /## Accuracy/);
 		assert.match(prompt, /## Formatting/);
 		assert.match(prompt, /normally one or two short sentences in plain prose/);

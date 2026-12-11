@@ -23,6 +23,7 @@ const copyTree = (from, to) => {
 };
 
 const exists = (p) => fs.existsSync(p);
+const PROFILE_DIR = "profiles/personal-v1";
 
 if (!exists(path.join(STANDALONE, "server.js"))) {
 	console.error("[build-server] .next/standalone/server.js missing — run `next build` first (output: 'standalone').");
@@ -147,6 +148,21 @@ for (const asset of [
 	if (!exists(path.join(STANDALONE, asset))) {
 		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);
 		process.exit(1);
+	}
+}
+
+// The manifest maps personal edition replacements to existing runtime slots.
+// Verify both sides of that mapping in the staged payload, including content.
+const manifest = path.join(PROFILE_DIR, "segments.json");
+const profileSegments = JSON.parse(fs.readFileSync(path.join(ROOT, manifest), "utf8"));
+for (const segment of profileSegments) {
+	const slot = segment === "system-prompt.md" ? "src/agent/system-prompt.md" : path.join("src/agent/prompts", segment);
+	if (!exists(path.join(STANDALONE, slot))) throw new Error(`Missing runtime prompt slot: ${slot}`);
+}
+for (const asset of [manifest, ...profileSegments.map(segment => path.join(PROFILE_DIR, segment))]) {
+	const shipped = path.join(STANDALONE, asset);
+	if (!exists(shipped) || !fs.readFileSync(shipped).equals(fs.readFileSync(path.join(ROOT, asset)))) {
+		throw new Error(`Missing or stale personal edition prompt asset: ${asset}`);
 	}
 }
 

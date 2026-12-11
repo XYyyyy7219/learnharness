@@ -1,6 +1,15 @@
-/** One import request: file bytes plus a bounded allowance for multipart metadata. */
 export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
-export const MAX_IMPORT_BODY_BYTES = 26 * 1024 * 1024;
+export const MAX_PDF_IMPORT_BYTES = 100 * 1024 * 1024;
+/** A single large PDF plus a bounded allowance for multipart metadata. */
+export const MAX_IMPORT_BODY_BYTES = MAX_PDF_IMPORT_BYTES + 1024 * 1024;
+
+export function notesImportFileLimit(filename: string): number {
+	return /\.pdf$/i.test(filename) ? MAX_PDF_IMPORT_BYTES : MAX_IMPORT_BYTES;
+}
+
+export function notesImportSizeError(limit: number): string {
+	return limit === MAX_PDF_IMPORT_BYTES ? "Too big. Max 100 MiB." : "Too big. Max 25 MB.";
+}
 
 /** The file types "Extract files" takes; the client check, server check and picker `accept` all derive from this list. */
 const IMPORT_EXTENSION_NAMES = ["txt", "md", "markdown", "rst", "org", "adoc", "tex", "pdf"];

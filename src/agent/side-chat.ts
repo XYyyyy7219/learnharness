@@ -28,13 +28,13 @@ import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import type { SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
-import { readPromptOverride } from "./prompt-segments.ts";
+import { readEffectiveSharedPrompt } from "./prompt-segments.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 const SIDE_BASE = path.join(PROMPTS_DIR, "side-chat", "00-base.md");
 const SIDE_STYLE = path.join(PROMPTS_DIR, "side-chat", "90-style.md");
 /** The shared appendix, in composition order (keys = override paths). */
-const SIDE_SHARED_FRAGMENTS = ["shared/10-voice.md", "shared/15-accuracy.md", "shared/40-formatting.md"];
+const SIDE_SHARED_FRAGMENTS = ["shared/10-voice.md", "shared/15-accuracy.md", "shared/40-formatting.md"] as const;
 
 function readSource(file: string): string {
 	try {
@@ -49,8 +49,7 @@ function readSource(file: string): string {
 export function composeSideChatInstructions(switches: Record<string, boolean> = {}): string {
 	const segments = [readSource(SIDE_BASE)];
 	for (const key of SIDE_SHARED_FRAGMENTS) {
-		const override = switches[key] === true ? readPromptOverride(key) : null;
-		segments.push(override ?? readSource(path.join(PROMPTS_DIR, ...key.split("/"))));
+		segments.push(readEffectiveSharedPrompt(key, switches));
 	}
 	segments.push(readSource(SIDE_STYLE));
 	return segments

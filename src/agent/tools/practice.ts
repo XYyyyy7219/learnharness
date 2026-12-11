@@ -78,11 +78,13 @@ export type ProblemInput = Static<typeof problemInputObject>;
 export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
+	independent = false,
 ): AgentTool<typeof problemInputObject> {
 	return {
 		name: "problem",
 		label: "problem",
 		description:
+			(independent ? "Use only when the learner explicitly asks for a native practice card. Work on learner-provided problems in ordinary messages. " : "") +
 			"Pose one practice problem. Ends the turn — the learner works in the thinking field; their thinking " +
 			"traces and answer commits arrive back as labeled messages. The modelSolution rides this call's " +
 			"arguments and stays hidden from the learner until you conclude (conclude shows it verbatim — the " +
@@ -168,18 +170,29 @@ export const concludeInputObject = Type.Object({
 
 export type ConcludeInput = Static<typeof concludeInputObject>;
 
-export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInputObject> {
+const personalConcludeInputObject = Type.Object({
+	...concludeInputObject.properties,
+	rung: Type.Union(
+		[Type.Literal("H1"), Type.Literal("H2"), Type.Literal("H3"), Type.Literal("H4"), Type.Null()],
+		{ description: "The highest V2.2 hint level actually given, or null if no hint was given." },
+	),
+	retest: Type.Boolean({ description: "True only if the learner agreed to retry on a fresh problem." }),
+});
+
+export function concludeTool(gate: PracticeGate, independent = false): AgentTool<typeof concludeInputObject | typeof personalConcludeInputObject> {
+	const parameters = independent ? personalConcludeInputObject : concludeInputObject;
 	return {
 		name: "conclude",
 		label: "conclude",
 		description:
+			(independent ? "Call only when the learner agrees to close the active card and see the stored solution. Keep it open during hints, partial submissions and grading-only requests. " : "") +
 			"Conclude the active problem: records the outcome + verdict, reveals the committed solution, and frees " +
 			"the learner's composer. After the result, say your closing words about the learner's work if useful, then " +
 			"END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's " +
 			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, " +
 			"answer their questions about the concluded one. Nothing may conclude unless a problem is active.",
-		parameters: concludeInputObject,
-		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
+		parameters,
+		prepareArguments: (args: unknown) => healEncodedArguments(args, parameters) as never,
 		executionMode: "sequential",
 		execute: async (_toolCallId, _input) => {
 			if (!gate.problemActive) {
@@ -207,8 +220,8 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// keep their own (target-normalizing) prepareArguments as the composed
 	// inner pass; the double heal is idempotent by construction.
 	return healToolRecord({
-		problem: problemTool(gate, ctx.graphNodes),
-		conclude: concludeTool(gate),
+		problem: problemTool(gate, ctx.graphNodes, independent),
+		conclude: concludeTool(gate, independent),
 		...(independent ? { read_learning_history: learningHistoryTool(ctx) } : {}),
 		read: readTool,
 		ls: lsTool,

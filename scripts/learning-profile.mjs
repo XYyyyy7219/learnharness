@@ -1,6 +1,8 @@
-// Local profile installation. Stop the app before changing the native settings file.
+// Compatibility with profile installs created before 0.8.1.
+// Stop the app before changing the native settings file.
 import fs from "node:fs";
 import path from "node:path";
+import keys from "../profiles/personal-v1/segments.json" with { type: "json" };
 import { PATHS, SETTINGS_FILE, PROMPTS_OVERRIDE_DIR } from "../config.ts";
 import { writeFileAtomicSync } from "../src/store/atomic-write.ts";
 import { allSegmentPaths, readPromptOverride } from "../src/agent/prompt-segments.ts";
@@ -26,8 +28,6 @@ function loadSettings() {
 
 function apply() {
 	const known = new Set(allSegmentPaths());
-	const keys = fs.readdirSync(preset, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
-		.map(entry => path.relative(preset, path.join(entry.parentPath, entry.name)).split(path.sep).join("/")).sort();
 	if (!keys.length || keys.some(key => !known.has(key))) throw new Error("Profile and installed LearnHarness segments differ.");
 	const record = loadSettings();
 	const switches = { ...record.agent?.prompts };
@@ -37,7 +37,7 @@ function apply() {
 	if (command === "status") {
 		const on = files.filter(file => switches[file.key] === true && file.live !== null);
 		const exact = on.filter(file => file.live === file.text);
-		console.log(`${PATHS.data}\n${on.length}/${keys.length} enabled; ${exact.length} match personal-v1.`);
+		console.log(`${PATHS.data}\nV2.2 is the factory default. ${on.length}/${keys.length} local overrides enabled; ${exact.length} match personal-v1.`);
 		return;
 	}
 	// Preflight every path before writing. Never replace a personal prompt, even
@@ -76,7 +76,7 @@ function apply() {
 	const next = { ...record, agent: { ...record.agent, prompts: switches } };
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(next, null, "\t") + "\n");
 	if (command === "original") fs.unlinkSync(previousFile);
-	console.log(`${command === "enable" ? "Enabled personal-v1" : "Restored source rules"} in ${PATHS.data}`);
+	console.log(`${command === "enable" ? "Enabled local profile overrides" : "Restored previous local override switches"} in ${PATHS.data}`);
 }
 
 if (command === "status") apply();

@@ -70,13 +70,18 @@ Code/data locations are explicit:
 | Community code | `<learning data>/plugins/<id>/dist/manifest.json` and built assets |
 | Community writable records | `<learning data>/plugins/<id>/data/` |
 
-`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
+`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks, PDF Reader and Activity Heatmap.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
 web/desktop dev and production builds. UI Showcase stays a developer example. Staging
 validates before replacing old generated output; failed builds preserve the previous
 staged tree. `build-server.mjs` requires the exact catalog, copies built core packages
 and removes the exact traced standalone-root `plugins/` authoring tree. It never removes
 runtime modules using broad `plugins`/`dist` globs.
+
+This desktop build enables PDF Reader and Activity Heatmap by default. An explicit
+disable persists. When a profile already has either plugin installed under
+`plugins/<id>/dist/manifest.json`, that ID stays in the community category at startup,
+retaining the community switch, local version and existing data directory.
 
 The host loads core code directly; there is no startup copying/install journal or data
 migration. Provenance is host-owned `PluginInfo.origin`, not manifest metadata. Core IDs

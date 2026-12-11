@@ -25,13 +25,17 @@ export async function verifyCorePlugins({ root, standalone, dataDirectory, url }
 		const value = await response.json(); assert.equal(response.status, 200, JSON.stringify(value)); return value;
 	};
 	const initial = await request("/api/plugins");
+	const defaults = new Set(["pdf-reader", "activity-heatmap"]);
+	assert.equal(initial.communityEnabled, false);
 	assert.deepEqual(initial.plugins.filter(p => p.origin === "core").map(p => p.id).sort(), [...ids].sort());
 	for (const id of ids) {
 		const info = initial.plugins.find(p => p.id === id);
-		assert.equal(info.enabled, false, id); assert.equal(info.status, "disabled", JSON.stringify(info));
+		assert.equal(info.enabled, defaults.has(id), id);
+		assert.equal(info.status, defaults.has(id) ? "active" : "disabled", JSON.stringify(info));
+		assert.equal(fs.existsSync(path.join(dataDirectory, "core-plugin-data", id)), defaults.has(id), id);
 		assert.equal(fs.existsSync(path.join(dataDirectory, "plugins", id)), false, "core code must not be installed into user data");
 	}
-	assert.equal(fs.existsSync(path.join(dataDirectory, "core-plugin-data")), false, "disabled fresh discovery creates no core records");
+	assert.deepEqual(fs.readdirSync(path.join(dataDirectory, "core-plugin-data")).sort(), [...defaults].sort());
 	const shadow = path.join(dataDirectory, "plugins", ids[0]);
 	fs.mkdirSync(path.join(shadow, "dist"), { recursive: true });
 	fs.writeFileSync(path.join(shadow, "dist", "manifest.json"), "{invalid shadow must never substitute for core}");
@@ -59,5 +63,5 @@ export async function verifyCorePlugins({ root, standalone, dataDirectory, url }
 		for (const id of ids) await request(`/api/plugins/${id}`, { enabled: false });
 		fs.rmSync(shadow, { recursive: true }); await request("/api/plugins", { action: "refresh" });
 	}
-	console.log("[smoke-core-plugins] four disabled defaults → direct core activation/assets/private-file refusal → separate data → reserved-ID collision → cooperative disable; code byte-identical");
+	console.log("[smoke-core-plugins] two bundled defaults and four optional core plugins → direct core activation/assets/private-file refusal → separate data → reserved-ID collision → cooperative disable; code byte-identical");
 }

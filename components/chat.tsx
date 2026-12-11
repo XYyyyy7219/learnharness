@@ -316,8 +316,9 @@ export function Chat({
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
+	const pluginSidePanelRef = useRef<HTMLDivElement>(null);
 	const pathname = usePathname();
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, sidePanelRef: pluginSidePanelRef });
 	const { manager: pluginManager } = usePlugins();
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
@@ -1772,7 +1773,7 @@ export function Chat({
 				</TopBar>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1" data-session-panel-layout="">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2180,7 +2181,7 @@ export function Chat({
 				/>
 				</Conversation>
 				{sideThread.state?.mode === "panel" && (
-					<SideThreadPanel>
+					<div data-session-native-side-panel="" className="contents"><SideThreadPanel>
 						<SideThreadBody
 							key={sideThread.state.threadId}
 							state={sideThread.state}
@@ -2196,7 +2197,7 @@ export function Chat({
 							onClose={closeSideThread}
 							onCurrentStep={goToCurrentSideStep}
 						/>
-					</SideThreadPanel>
+					</SideThreadPanel></div>
 				)}
 
 				{sideThread.state?.mode === "popover" && (
@@ -2221,6 +2222,7 @@ export function Chat({
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
 				    so they own the area below the drag bar, right of the sidebar, and
 				    the top bar stays sharp + draggable while a focus is open. */}
+				<div ref={pluginSidePanelRef} className="contents" />
 				<SurfaceRegion target={surfaceTarget}>
 				{mermaidFocus !== null && (
 					<MermaidOverlay chart={mermaidFocus} onClose={() => setMermaidFocus(null)} />

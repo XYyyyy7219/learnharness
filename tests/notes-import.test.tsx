@@ -7,7 +7,7 @@ import { renderWithInteractionLayers as renderToStaticMarkup } from "./interacti
 import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
-import { IMPORT_EXTENSIONS } from "../lib/notes-import-limits.ts";
+import { IMPORT_EXTENSIONS, MAX_PDF_IMPORT_BYTES } from "../lib/notes-import-limits.ts";
 import { MAX_IMPORT_BYTES, NotesImportControl, NotesImportErrors, NotesImportNotices, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -136,13 +136,23 @@ for (const [status, error] of [[413, "Too big. Max 25 MB."], [413, "Import reque
 	assert.deepEqual(current.errors, files.map((file) => `${file.name}: Import request failed (HTTP ${status}): ${error} Check the graph before retrying.`));
 	assert.deepEqual(current.notices, []); assert.equal(current.importing, false);
 });
-it("25 MiB is per file, not per selection; oversized files fail locally while smaller siblings upload", async () => {
+it("the queue accepts a 100 MiB PDF and refuses oversized PDF or text files while smaller siblings upload", async () => {
 	const sent: string[] = [];
 	globalThis.fetch = async (_url, init) => { const file = (init!.body as FormData).get("files") as File; sent.push(file.name); return Response.json({ results: [completed(0, file.name)] }); };
 	await mount();
-	const half = new Uint8Array(MAX_IMPORT_BYTES / 2 + 1);
-	await submit([new File([new Uint8Array(MAX_IMPORT_BYTES + 1)], "textbook.pdf"), new File([half], "a.pdf"), new File([half], "b.pdf")]);
-	assert.deepEqual(sent, ["a.pdf", "b.pdf"]); assert.deepEqual(current.errors, ["textbook.pdf: Too big. Max 25 MB."]);
+	const sizedFile = (name: string, size: number) => {
+		const file = new File(["fixture"], name);
+		Object.defineProperty(file, "size", { value: size });
+		return file;
+	};
+	await submit([
+		sizedFile("oversized.pdf", MAX_PDF_IMPORT_BYTES + 1),
+		sizedFile("large.PDF", MAX_PDF_IMPORT_BYTES),
+		sizedFile("oversized.md", MAX_IMPORT_BYTES + 1),
+		sizedFile("notes.txt", MAX_IMPORT_BYTES),
+	]);
+	assert.deepEqual(sent, ["large.PDF", "notes.txt"]);
+	assert.deepEqual(current.errors, ["oversized.pdf: Too big. Max 100 MiB.", "oversized.md: Too big. Max 25 MB."]);
 });
 it("picker stays enabled during imports, offers Files/Folder, and keeps PDF support", () => {
 	const html = renderToStaticMarkup(<NotesImportControl importing onImportFiles={() => {}} />);
@@ -158,16 +168,16 @@ it("graph menu clearly distinguishes extraction from lesson material, above unch
 	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
 	await act(async () => { root!.render(<InteractionLayersProvider><NotesImportControl importing={false} onImportFiles={(files) => selected.push(files)} /></InteractionLayersProvider>); });
 	const trigger = host.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')!;
-	assert.equal(trigger.textContent, "Extract files…");
+	assert.equal(trigger.textContent, "提取文件…");
 	assert.ok(trigger.querySelector(".lucide-waypoints"));
 	await act(async () => { trigger.click(); });
 	const menu = host.querySelector('[role="menu"]')!;
-	assert.equal(menu.getAttribute("aria-label"), "Extract files into the graph");
-	assert.equal(menu.querySelector("p")!.textContent, "For lessons, attach material to a session instead.");
+	assert.equal(menu.getAttribute("aria-label"), "将文件提取到知识图谱");
+	assert.equal(menu.querySelector("p")!.textContent, "如需用于教学，请将资料添加到会话中。");
 	assert.equal(menu.getAttribute("aria-describedby"), menu.querySelector("p")!.id);
 	assert.ok(menu.className.includes("w-52"), "compact width wraps the short hint");
 	assert.deepEqual(Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent), ["Files", "Folder"]);
-	assert.equal(menu.firstElementChild!.textContent, "For lessons, attach material to a session instead.");
+	assert.equal(menu.firstElementChild!.textContent, "如需用于教学，请将资料添加到会话中。");
 	const inputs = host.querySelectorAll<HTMLInputElement>('input[type="file"]');
 	let filesClicks = 0, folderClicks = 0;
 	inputs[0]!.click = () => { filesClicks++; }; inputs[1]!.click = () => { folderClicks++; };
@@ -180,7 +190,7 @@ it("graph menu clearly distinguishes extraction from lesson material, above unch
 });
 it("busy graph action names extraction, and preserves the enabled queue picker", () => {
 	const html = renderToStaticMarkup(<NotesImportControl importing onImportFiles={() => {}} />);
-	assert.match(html, /Extracting…/);
+	assert.match(html, /正在提取…/);
 	assert.doesNotMatch(html, /Import notes|Importing…|disabled/);
 });
 

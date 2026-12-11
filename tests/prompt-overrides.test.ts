@@ -251,27 +251,12 @@ describe("the source-derived segment list", () => {
 describe("composeInstructions: override honoring + the byte-identical source path", () => {
 	const { composeInstructions, createTeacherAgent } = teacherAgent;
 
-	it("switches-less composition is byte-identical to the pre-refactor loader", () => {
-		// The plain loader, rebuilt inline: base + the agent's own
-		// fragments + the shared/ appendix (the 2026-09-27 reorder),
-		// trimmed, empties dropped, joined with the separator.
-		const oldLoader = (kind: "prober" | "teacher") => {
-			const fragmentsOf = (dir: string) =>
-				fs
-					.readdirSync(dir)
-					.filter((f) => /^\d+-[\w.-]+\.md$/.test(f))
-					.sort()
-					.map((f) => fs.readFileSync(path.join(dir, f), "utf-8").trim())
-					.filter(Boolean);
-			const base = fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
-			return [
-				base,
-				...fragmentsOf(`src/agent/prompts/${kind}`),
-				...fragmentsOf("src/agent/prompts/shared"),
-			].join("\n\n---\n\n");
-		};
-		assert.equal(composeInstructions("teacher"), oldLoader("teacher"));
-		assert.equal(composeInstructions("prober"), oldLoader("prober"));
+	it("switches-less composition matches the resolved edition default byte for byte", () => {
+		for (const kind of ["prober", "teacher", "practice"] as const) {
+			const segments = effectivePromptSegments(kind, {});
+			const expected = segments.map(segment => segment.sourceText.trim()).filter(Boolean).join("\n\n---\n\n");
+			assert.equal(composeInstructions(kind), expected);
+		}
 	});
 
 	it("an enabled override swaps in; switch off or file absent composes source", () => {
@@ -279,13 +264,13 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 		try {
 			const on = composeInstructions("teacher", { "teacher/20-teaching.md": true });
 			assert.ok(on.includes("CUSTOM TEACHING LOOP"), "override composes when switch on");
-			assert.ok(!on.includes("# Teach — one step at a time"), "source text is replaced");
+			assert.ok(!on.includes("围绕原页讲透本段"), "source text is replaced");
 			// switch off → source default (the file stays on disk)
 			const off = composeInstructions("teacher", {});
-			assert.ok(off.includes("# Teach — one step at a time"), "source composes when switch off");
+			assert.ok(off.includes("围绕原页讲透本段"), "source composes when switch off");
 			// switch on for a segment with NO file → source (enabled needs both)
 			const noFile = composeInstructions("teacher", { "teacher/10-planning.md": true });
-			assert.ok(noFile.includes("# Planning"), "file absent → source default");
+			assert.ok(noFile.includes("使用原生 plan_init"), "file absent → source default");
 		} finally {
 			promptOverrides.deleteOverride("teacher/20-teaching.md");
 		}
@@ -298,10 +283,10 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 			for (const kind of ["teacher", "prober"] as const) {
 				const composed = composeInstructions(kind, switches);
 				assert.ok(composed.includes("MY SHARED FILES DOCTRINE"), `${kind} composes the override`);
-				assert.ok(!composed.includes("## Learner files"), `${kind} source fragment is replaced`);
+				assert.ok(!composed.includes("按提交顺序读取消息中的图片"), `${kind} source fragment is replaced`);
 			}
 			// switches-less: both keep the source fragment (the cached path)
-			assert.ok(composeInstructions("teacher").includes("## Learner files"));
+			assert.ok(composeInstructions("teacher").includes("按提交顺序读取消息中的图片"));
 		} finally {
 			promptOverrides.deleteOverride("shared/30-learner-files.md");
 		}

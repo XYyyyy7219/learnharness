@@ -66,6 +66,17 @@ function withPayload(test: (fixture: {
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
+		const preset = "profiles/personal-v1";
+		const manifest = fs.readFileSync(new URL(`../${preset}/segments.json`, import.meta.url), "utf8");
+		write(path.join(preset, "segments.json"), manifest);
+		write(path.join(STANDALONE, preset, "segments.json"), manifest);
+		for (const segment of JSON.parse(manifest) as string[]) {
+			const slot = segment === "system-prompt.md" ? PROMPT : path.join("src/agent/prompts", segment);
+			const fixture = `personal prompt for ${segment}`;
+			write(path.join(STANDALONE, slot));
+			write(path.join(preset, segment), fixture);
+			write(path.join(STANDALONE, preset, segment), fixture);
+		}
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
 			cwd: root, encoding: "utf8", timeout: 10_000,
 		}) });
@@ -84,6 +95,15 @@ function linkExternal(root: string, write: (relative: string, content?: string) 
 }
 
 describe("desktop standalone payload", () => {
+	it("refuses a personal edition payload with a missing or stale prompt", () => {
+		withPayload(({ write, run }) => {
+			write(path.join(STANDALONE, "profiles/personal-v1/shared/05-learning-modes.md"), "stale content");
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /Missing or stale personal edition prompt asset/);
+		});
+	});
+
 	it("ships no-build examples that the fixed-dist host discovers without evaluating code", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-example-layout-"));
 		const directory = path.join(root, "plugins");
@@ -133,7 +153,7 @@ describe("desktop standalone payload", () => {
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "dist")), false);
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "plugins")), false);
 			assert.ok(fs.existsSync(path.join(root, "plugins", "rich-code-blocks", "tests", "browser.mjs")));
-			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks"]);
+			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["activity-heatmap", "coding-questions", "drawing-pad", "flashcards", "pdf-reader", "rich-code-blocks"]);
 			assert.equal(fs.readFileSync(path.join(root, STANDALONE, "core-plugins", "flashcards", "assets", "font.woff"), "utf8"), "bundled-font");
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "node_modules", "electron")), false);
 			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));

@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSessionSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import type { Dictation } from "@/components/dictation";
 import { PluginComposer, PluginDictation, PluginStandardComposer } from "@/components/plugin-composer";
 import { PluginModelPicker, PluginThinkingPicker } from "@/components/plugin-model-picker";
@@ -15,8 +15,9 @@ import { HostMarkdown } from "@/components/host-markdown";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
 import { HostDialog } from "@/components/host-dialog";
-import { findCurrentSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
+import { findCurrentSurfaceBoundary, findSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
+import { SessionSidePanel } from "./session-side-panel";
 import { isInteractionElementVisible, useInteractionLayers, type CloseOutcome, type CloseReason } from "@/components/interaction-layers";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
 
@@ -88,6 +89,7 @@ function validateSurfaceBackground({ background }: PluginSurfaceProps) {
 /** Imperative plugin calls become portals in the host tree, never isolated React roots. */
 export function createPluginUiStore() {
 	let serial = 0;
+	const occupiedSidePanels = new WeakSet<HTMLElement>();
 	let snapshot: readonly WidgetEntry[] = [];
 	const listeners = new Set<() => void>();
 	const publish = () => { for (const listener of listeners) listener(); };
@@ -240,6 +242,38 @@ export function createPluginUiStore() {
 				openDialog: (props, options) => {
 					const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 					return mount(document.body, props, options, (props, runtime) => <PluginDialog {...props} opener={opener} runtime={runtime} />);
+				},
+				openSessionSidePanel(target, props, options) {
+					if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
+					const boundary = findSurfaceBoundary(target);
+					const slot = boundary?.sidePanel;
+					if (!boundary || !slot?.isConnected) throw new Error("Session side panel target is no longer active");
+					if (occupiedSidePanels.has(slot)) throw new Error("A plugin side panel is already open in this session");
+					const opener = slot.ownerDocument.activeElement;
+					const validate = ({ title, width, collapsed }: PluginSessionSidePanelProps) => {
+						if (typeof title !== "string" || !title.trim()) throw new TypeError("Side panel needs a title");
+						if (width !== undefined && (!Number.isFinite(width) || width <= 0 || width >= 1)) throw new TypeError("Side panel width must be a fraction between 0 and 1");
+						if (collapsed !== undefined && typeof collapsed !== "boolean") throw new TypeError("Side panel collapsed state must be boolean");
+					};
+					const handle = mount(slot, props, options, (current, runtime) =>
+						<SessionSidePanel title={current.title} width={current.width} collapsed={current.collapsed}
+							row={boundary.body} pluginId={pluginId} onCollapse={collapsed => handle.update({ collapsed })}
+							onResize={width => {
+								handle.update({ width });
+								try { void Promise.resolve(current.onWidthChange?.(width)).catch(runtime.report); }
+								catch (error) { runtime.report(error); }
+							}} onClose={() => {
+								const restoreFocus = slot.contains(slot.ownerDocument.activeElement);
+								invoke(current.onClose, runtime.report);
+								runtime.dispose();
+								if (restoreFocus && opener instanceof HTMLElement && opener.isConnected) opener.focus();
+							}}>
+							<PluginContent content={current.content} runtime={runtime} className="h-full w-full" />
+						</SessionSidePanel>, boundary.signal, true, validate, [], runtime => {
+							occupiedSidePanels.add(slot);
+							runtime.signal.addEventListener("abort", () => occupiedSidePanels.delete(slot), { once: true });
+						});
+					return handle;
 				},
 				openSurface: (targetOrProps: PluginSurfaceTarget | PluginSurfaceProps, propsOrOptions: PluginSurfaceProps | PluginWidgetOptions, explicitOptions?: PluginWidgetOptions) => {
 					const options = explicitOptions ?? propsOrOptions as PluginWidgetOptions;

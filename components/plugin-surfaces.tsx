@@ -6,20 +6,21 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
 
 /** A re-entered (even hide-retained) view always receives a fresh target. */
-export function usePageSurfaceBoundary({ active, viewKey, bodyRef }: {
+export function usePageSurfaceBoundary({ active, viewKey, bodyRef, sidePanelRef }: {
 	active: boolean;
 	viewKey: string;
 	bodyRef: RefObject<HTMLElement | null>;
+	sidePanelRef?: RefObject<HTMLElement | null>;
 }): PluginSurfaceTarget | undefined {
 	const controller = useInteractionLayers();
 	const [current, setCurrent] = useState<{ viewKey: string; target: PluginSurfaceTarget }>();
 	useLayoutEffect(() => {
 		if (!active || !bodyRef.current) return;
 		const lifetime = new AbortController();
-		const boundary = registerSurfaceBoundary(bodyRef.current, lifetime.signal, controller);
+		const boundary = registerSurfaceBoundary(bodyRef.current, lifetime.signal, controller, sidePanelRef?.current);
 		setCurrent({ viewKey, target: boundary.target });
 		return () => lifetime.abort();
-	}, [active, viewKey, bodyRef, controller]);
+	}, [active, viewKey, bodyRef, sidePanelRef, controller]);
 	return active && current?.viewKey === viewKey && findSurfaceBoundary(current.target) ? current.target : undefined;
 }
 

@@ -30,9 +30,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PATHS, PROMPTS_OVERRIDE_DIR } from "../../config.ts";
+import personalSegments from "../../profiles/personal-v1/segments.json" with { type: "json" };
 import { FRAGMENT_RE, isValidSegmentPath, type PromptAgent, type PromptSegmentInfo } from "../core/prompt-segments.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
+const PERSONAL_PROMPTS_DIR = path.join(PATHS.root, "profiles", "personal-v1");
+const PERSONAL_SEGMENTS = new Set(personalSegments);
+const LEARNING_MODES_SEGMENT = "shared/05-learning-modes.md";
 
 /** Shared fragments the PRACTICE agent composes: the VOICE, ACCURACY,
  *  and MENTAL-MODEL chunks joined the formatting guide (owner rounds 13
@@ -42,11 +46,9 @@ const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
  *  (practice has no such tools). */
 const PRACTICE_SHARED_FRAGMENTS = ["05-learning-modes.md", "10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-side-conversations.md", "40-formatting.md"];
 
-/** This optional segment enables the matching textbook handoff and position tool.
- * Its factory source is empty. As with composition, both switch and file matter. */
+/** Keep the textbook handoff and tools in sync with the effective learning modes. */
 export function learningModesEnabled(switches?: Record<string, boolean>): boolean {
-	const key = "shared/05-learning-modes.md";
-	return switches?.[key] === true && Boolean(readPromptOverride(key)?.trim());
+	return Boolean(readEffectiveSharedPrompt(LEARNING_MODES_SEGMENT, switches).trim());
 }
 
 /** Absolute path for an override file (unchecked — validate first). */
@@ -64,6 +66,20 @@ export function readPromptOverride(segmentPath: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+export function readEffectiveSharedPrompt(segmentPath: `shared/${string}.md`, switches?: Record<string, boolean>): string {
+	const override = switches?.[segmentPath] === true ? readPromptOverride(segmentPath) : null;
+	return override ?? readDefault(segmentPath, path.join(PROMPTS_DIR, segmentPath));
+}
+
+/** The personal edition replaces matching source slots before user overrides
+ * apply. A missing edition asset is a broken build, never an upstream fallback. */
+function readDefault(segmentPath: string, sourceFile: string): string {
+	if (PERSONAL_SEGMENTS.has(segmentPath)) {
+		return fs.readFileSync(/* turbopackIgnore: true */ path.join(PERSONAL_PROMPTS_DIR, segmentPath), "utf-8");
+	}
+	return fs.readFileSync(/* turbopackIgnore: true */ sourceFile, "utf-8");
 }
 
 /** List the SOURCE segments for one agent, in composition order — the
@@ -114,12 +130,7 @@ export function effectivePromptSegments(
 	switches: Record<string, boolean>,
 ): PromptSegmentInfo[] {
 	return listSourceSegments(agent).map((segment) => {
-		let sourceText: string;
-		try {
-			sourceText = fs.readFileSync(segment.file, "utf-8");
-		} catch {
-			sourceText = ""; // source unreadable — the agent loader would crash anyway
-		}
+		const sourceText = readDefault(segment.path, segment.file);
 		const overrideText = readPromptOverride(segment.path);
 		return {
 			path: segment.path,

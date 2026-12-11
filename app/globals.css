@@ -853,3 +853,7 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+/* A plugin pane and the native side thread share the session's right column. */
+[data-session-panel-layout]:has([data-session-plugin-panel-expanded]) > [data-session-native-side-panel] {
+	display: none;
+}

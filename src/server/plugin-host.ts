@@ -39,7 +39,7 @@ export function isPluginHostError(error: unknown): error is { status: number; me
 export interface PluginHostDependencies {
 	directory: string;
 	/** App-owned flat built packages and a separate writable data root. */
-	core?: { directory: string; dataDirectory: string; ids: readonly string[] };
+	core?: { directory: string; dataDirectory: string; ids: readonly string[]; defaultEnabledIds?: readonly string[] };
 	appVersion: string;
 	createServices(info: { manifest: PluginManifest; directory: string; dataDirectory: string; signal: AbortSignal; cleanup: (fn: PluginCleanup) => void }): {
 		learning: PluginLearningData; inference: PluginInference; agents: PluginAgentService; workers: PluginWorkerService;
@@ -201,6 +201,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
 	const core = deps.core ? { ...deps.core, ids: Object.freeze([...deps.core.ids]) } : undefined;
 	const coreIds = new Set(core?.ids ?? []);
+	const defaultEnabled = new Set(core?.defaultEnabledIds ?? []);
 	if (core && (coreIds.size !== core.ids.length || core.ids.some(id => typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)))) throw new Error("Invalid core plugin catalog");
 	if (core) {
 		const code = path.resolve(/* turbopackIgnore: true */ core.directory);
@@ -507,7 +508,9 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			}
 			const install = state.catalog[id];
 			if (origin === "community" && candidate.info.revision && install?.revision === candidate.info.revision) candidate.info.repository = install.repository;
-			candidate.info.enabled = state.enabled[id] === true && (origin === "core" || communityEnabled);
+			candidate.info.enabled = origin === "core"
+				? (state.enabled[id] ?? defaultEnabled.has(id))
+				: communityEnabled && state.enabled[id] === true;
 			if (origin === "community" && retiredCatalogIds.has(id)) {
 				requireCatalogRestart(candidate, "Restart required before enabling this reinstalled version");
 				candidate.info.enabled = false;

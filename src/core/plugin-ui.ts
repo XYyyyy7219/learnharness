@@ -126,6 +126,16 @@ export interface PluginSurfaceProps {
 	content: PluginUiContent;
 	onClose?: () => void | Promise<void>;
 }
+/** A single, nonmodal right-hand pane in a native teaching or practice session. */
+export interface PluginSessionSidePanelProps {
+	title: string;
+	content: PluginUiContent;
+	/** Fraction of the session row reserved for the panel; defaults to 0.55. */
+	width?: number;
+	collapsed?: boolean;
+	onWidthChange?: PluginUiCallback<number>;
+	onClose?: () => void | Promise<void>;
+}
 /** Modal content with host close/focus handling and no visible host title row.
  * User close notifies onClose, not an async veto; disposal/abort only cleans up. */
 export interface PluginDialogProps {
@@ -229,4 +239,7 @@ export interface PluginUi {
 	 * not revive on re-entry. Missing/expired targets throw unless already aborted;
 	 * covered bodies stay mounted, with host-owned stacking/interaction/focus. */
 	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	/** Optional capability. Targets must come from a live native session.
+	 * Collapse keeps content mounted; close/abort releases it. */
+	openSessionSidePanel?(target: PluginSurfaceTarget, props: PluginSessionSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSessionSidePanelProps>;
 }
