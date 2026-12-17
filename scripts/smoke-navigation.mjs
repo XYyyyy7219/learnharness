@@ -1,0 +1,206 @@
+/** node --import tsx scripts/smoke-navigation.mjs <preview.exe> <output-directory> */
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { connect } from "puppeteer-core";
+
+const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]);
+fs.mkdirSync(out, { recursive: true });
+const profile = fs.mkdtempSync(path.join(out, "profile-"));
+process.env.LH_DATA_DIR = path.join(profile, "data");
+const { chatStore } = await import("../src/store/chats.ts");
+const chat = chatStore.createChat("大学物理 · 狭义相对论");
+const file = path.join(profile, "data", "chats", chat.id + ".json");
+const messages = [];
+const text = text => ({ type: "text", text });
+function user(content) { messages.push({ id: "u" + messages.length, role: "user", timestamp: Date.now(), content }); }
+function say(id, content) {
+	messages.push({ id, role: "assistant", model: "test", api: "openai-completions", provider: "fixture", timestamp: Date.now(),
+		content: typeof content === "string" ? [text(content)] : [content], stopReason: typeof content === "string" ? "stop" : "toolUse",
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+}
+function tool(name, args, details) {
+	const id = "tool" + messages.length;
+	say(id, { type: "toolCall", name, id: name, arguments: args });
+	messages.push({ id: id + "r", role: "toolResult", toolName: name, toolCallId: name, isError: false, content: [text("ok")], details, timestamp: Date.now() });
+}
+function plan(labels) {
+	const nodes = labels.map((title, i) => ({ id: ["intro","interval","later"][i], title }));
+	const tree = { nodes, version: 1, edges: [{ from: "intro", to: "interval" },{ from: "interval", to: "later" }] };
+	tool("plan_init", { mermaid: "graph TD" }, { ok: true, tree });
+	chatStore.saveTree(chat.id, tree);
+}
+function teach(nodeId, id, title, body) {
+	tool("lesson_position", { nodeId }, { ok: true, nodeId });
+	say(id, "## " + title + "\n\n" + body);
+}
+user("我已预习第九章，先讲狭义相对论的两个基本原理。");
+tool("probe_done", {}, { ok: true });
+plan(["9.1 基本原理", "9.2 时空度量的相对性", "9.3 时空变换及其推论"]);
+teach("intro", "nine", "9.1 基本原理", "物理定律在所有惯性参考系中具有相同的形式。真空中的光速对所有惯性观察者相同。");
+user("继续讲时空度量。");
+teach("interval","interval","9.2 时空度量的相对性","测量一根运动尺的长度，需要在观察者所在参考系中同时测量尺的两端。");
+for (let i = 0; i < 160; i++) {
+	user("第 " + (i + 1) + " 次练习 · 如何判断两个事件是否同时发生？");
+	say("practice" + i, "先明确参考系，再比较两地已经同步的时钟。两事件的时间坐标相等，才称它们在这个参考系中同时发生。");
+}
+user("进入下一章。");
+plan(["10.1 热力学系统", "10.2 平衡态", "10.3 温度"]);
+teach("intro","ten","10.1 热力学系统","选定研究对象，并区分系统与外界。交换能量和物质的方式决定了边界条件。");
+for (let i = 0; i < 8; i++) { user("复习问题 " + (i + 1)); say("tail" + i,"可以先从系统边界入手，再判断是否有能量交换。"); }
+chatStore.saveMessages(chat.id, messages);
+const before = fs.readFileSync(file, "utf8");
+assert.equal(JSON.parse(before).learningOutline.rows.length, 3);
+console.log("Fixture", profile, messages.length);
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(LH_|ELECTRON_RUN_AS_NODE|OPENAI_|ANTHROPIC_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)/i.test(key)));
+const until = async fn => {
+	for (let i = 0; i < 160; i++) { try { const r = await fn(); if (r) return r; } catch {} await delay(250); }
+	throw Error("Timeout: " + fn);
+};
+for (let round = 0; round < 2; round++) {
+	const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], { cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
+	const exit = once(child, "exit");
+	let browser, page;
+	try {
+		const endpoint = await until(async () => {
+			const port = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
+			return (await fetch("http://127.0.0.1:" + port + "/json/version").then(r => r.json())).webSocketDebuggerUrl;
+		});
+		browser = await connect({ browserWSEndpoint: endpoint, defaultViewport: null });
+		page = await until(async () => (await browser.pages()).find(p => p.url().startsWith("http://127.0.0.1:")));
+		page.on("pageerror", e => console.log("Renderer", e.message.slice(0, 240)));
+		const writes = [];
+		page.on("request", req => {
+			const url = new URL(req.url());
+			if (req.method() !== "GET" && (url.pathname.startsWith("/api/chat") || url.pathname.includes("completions"))) writes.push(url.pathname);
+		});
+		await page.setViewport({ width: 1440, height: 900 });
+		await page.goto(new URL("/chat/" + chat.id, page.url()).href, { waitUntil: "domcontentloaded" });
+		const click = async sel => { await page.waitForSelector(sel, { visible: true, timeout: 12000 }); await page.click(sel); };
+		const button = async name => {
+			const found = await page.evaluate(name => {
+				const btn = Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === name && b.offsetWidth);
+				if (btn) btn.click();
+				return !!btn;
+			}, name);
+			assert(found, name);
+		};
+		const shot = name => page.screenshot({ path: path.join(out, name + ".png") });
+		const land = async id => {
+			const selector = '[data-reading-key="' + id + '-t0"].lh-source-highlight';
+			await page.waitForSelector(selector, { timeout: 11000 });
+			await delay(820);
+			const y = await page.$eval(selector, e => e.getBoundingClientRect().top);
+			console.log("Landed", id, y);
+			assert(y >= 0 && y < 300);
+		};
+		const dir = '[data-testid="outline-chip"]', map = '[data-testid="plan-chip"]', node = '[data-testid="plan-node-intro"]';
+		await page.waitForSelector(dir);
+		await delay(1800);
+		await click(dir);
+		await page.waitForSelector('aside[aria-label="学习目录"] details');
+		if (round === 0) {
+			await shot("01-outline");
+			// Simulate the anchor arriving later than its session record.
+			await page.evaluate(() => {
+				const link = document.querySelector('[data-reading-key="nine-t0"]');
+				link.removeAttribute("data-reading-key");
+				setTimeout(() => link.setAttribute("data-reading-key", "nine-t0"), 400);
+			});
+			await button("9.1 基本原理");
+			await land("nine");
+			await shot("02-history");
+			await click(dir);
+			await button("9.2 时空度量的相对性");
+			await land("interval");
+			await click('[aria-label="返回跳转前位置"]');
+			await land("nine");
+			await click('[aria-label="返回跳转前位置"]');
+			await page.waitForSelector(".lh-source-highlight", {timeout:5000});
+			await delay(850);
+			const restored = await page.$eval(".lh-source-highlight", e => e.dataset.readingKey);
+			console.log("Back to initial reading position", restored);
+			assert(restored && !["nine-t0", "interval-t0", "ten-t0"].includes(restored));
+			await click(dir);
+			await button("9.2 时空度量的相对性");
+			await land("interval");
+			await click('[aria-label="返回当前学习位置"]');
+			await land("ten");
+			assert.equal(fs.readFileSync(file,"utf8"),before);
+			assert.deepEqual(writes, []);
+			await click(dir);
+			await button("编辑");
+			await button("修改");
+			const title = 'aside[aria-label="学习目录"] input[maxlength="300"]';
+			await page.click(title,{clickCount:3});
+			await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control");
+			await page.keyboard.sendCharacter("9.1 两条基本原理");
+			await button("保存");
+			await until(() => JSON.parse(fs.readFileSync(file,"utf8")).learningOutline.rows[0].title === "9.1 两条基本原理");
+			console.log("Edit persisted, restarting");
+		} else {
+			const saved = fs.readFileSync(file,"utf8");
+			await button("9.1 两条基本原理");
+			await land("nine");
+			await click(map);
+			await page.waitForSelector(node);
+			await delay(500);
+			assert.equal(await page.$eval('[data-testid="plan-node-later"]', e => !!e.closest("a")), false);
+			await shot("03-current");
+			await click(node);
+			await land("ten");
+			await click(map);
+			const selector = '[aria-label="切换计划"]';
+			await page.select(selector, await page.$eval(selector, el => el.options[1].value));
+			await delay(500);
+			await shot("04-archive");
+			await click(node);
+			await land("nine");
+			assert.equal(fs.readFileSync(file,"utf8"),saved);
+			assert.deepEqual(writes, []);
+			console.log("No navigation writes");
+			await page.reload({waitUntil:"domcontentloaded"});
+			await page.waitForSelector(dir);
+			await delay(1500);
+			await click(dir);
+			await button("9.1 两条基本原理");
+			await land("nine");
+			assert.deepEqual(writes, []);
+			await click('button[aria-label="PDF 阅读器"]');
+			const panel = "[data-session-plugin-panel] .pdf-reader";
+			const input = await page.waitForSelector(panel + ' input[type="file"]', {timeout: 10000});
+			await input.uploadFile(path.resolve("tests/fixtures/sample-3page.pdf"));
+			const num = panel + ' input[aria-label="页码"]';
+			await page.waitForFunction(sel=>!!document.querySelector(sel)?.value, {timeout:15000}, num);
+			await page.$eval(num, e => { e.value="2";e.dispatchEvent(new Event("change")); });
+			await page.waitForSelector(panel + ' [data-page-number="2"] canvas');
+			await delay(650);
+			const state = () => page.$eval(panel, e => [e.querySelector("input[type=number]").value,e.querySelector("select").selectedOptions[0].textContent, e.querySelector(".pdf-reader-scroller").clientHeight]);
+			const expanded = await state();
+			await shot("05-pdf");
+			await button("收起工具栏");
+			await delay(700);
+			const compact = await state();
+			await shot("06-reading");
+			console.log("PDF", expanded, compact);
+			assert.equal(expanded[0],"2");
+			assert.deepEqual(compact.slice(0,2),expanded.slice(0,2));
+			assert(compact[2] > expanded[2] + 50);
+			await button("展开工具栏");
+			await delay(450);
+			assert.deepEqual(await state(), expanded);
+		}
+	} catch (err) {
+		if (page) await page.screenshot({ path: path.join(out, "failure.png") }).catch(()=>{});
+		throw err;
+	} finally {
+		await page?.close().catch(()=>{});
+		browser?.disconnect();
+		await Promise.race([exit, delay(7000,null,{ref:false})]);
+		if (child.exitCode === null) child.kill();
+	}
+}
+console.log("Navigation desktop smoke passed");

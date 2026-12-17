@@ -211,9 +211,9 @@ test("error-only cancellation reconciliation keeps last valid authority and leav
 test("email-only connected selector and Manage remain responsive; account selection never changes global OFF", async () => {
  const initial = connected(false); initial.accounts.push(account("second", "second@example.invalid"), account("missing", ""));
  const f = fixture(initial); await mount();
- const trigger = accountDropdown("select[aria-label=\"ChatGPT 账号\"] option");
+ const trigger = accountDropdown("ChatGPT 账号");
  await click(trigger);
- assert.deepEqual([...dropdownMenu(trigger).querySelectorAll('[role="menuitemradio"]')].map(o => o.firstElementChild?.textContent), ["learner@example.invalid", "second@example.invalid", "select[aria-label=\"ChatGPT 账号\"] option"]);
+ assert.deepEqual([...dropdownMenu(trigger).querySelectorAll('[role="menuitemradio"]')].map(o => o.firstElementChild?.textContent), ["learner@example.invalid", "second@example.invalid", "ChatGPT 账号"]);
  await click(trigger);
  assert.doesNotMatch(byTest("chatgpt-connection").textContent!, /private-registration|private-issued| · active|signed-out/);
  assert.match(byTest("chatgpt-connection").firstElementChild!.className, /items-center/);
@@ -261,7 +261,7 @@ for (const count of [1, 3]) test(`Add accounts reuses the actual add flow with $
  assert.match(byTest("chatgpt-add-accounts").className, /cursor-pointer/);
  await click(byTest("chatgpt-add-accounts"));
  assert(byTest("chatgpt-privacy-notice").textContent?.includes(CHATGPT_NOTICE)); assert(byTest("chatgpt-proceed"));
- assert.equal(await selectedAccountId("select[aria-label=\"已保存的 ChatGPT 账号\"]"), "");
+ assert.equal(await selectedAccountId("已保存的 ChatGPT 账号"), "");
  assert.equal(toggle().getAttribute("aria-checked"), String(before.allowBackgroundUse));
  assert.deepEqual(f.status, before); assert.deepEqual(f.calls.login, []); assert.deepEqual(f.calls.select, []); assert.deepEqual(f.calls.disconnect, []);
  await click(toggle()); await click(button("取消", byTest("chatgpt-account-dialog")));
@@ -279,7 +279,7 @@ test("ChatGPT Sign in again is reserved for a saved disconnected account and kee
  assert(!button("重新登录")); await selectAccount("管理 ChatGPT 账号", "signed-out-record"); assert(button("重新登录"));
  await click(button("重新登录")); assert.equal(byTest("chatgpt-account-dialog").querySelector("h2")?.textContent, "ChatGPT");
  assert(byTest("chatgpt-privacy-notice")); assert(toggle()); assert.equal(toggle().getAttribute("aria-checked"), "false");
- assert.equal(await selectedAccountId("select[aria-label=\"已保存的 ChatGPT 账号\"]"), "signed-out-record"); assert.deepEqual(f.calls.login, []);
+ assert.equal(await selectedAccountId("已保存的 ChatGPT 账号"), "signed-out-record"); assert.deepEqual(f.calls.login, []);
  await click(byTest("chatgpt-proceed")); assert.deepEqual(f.calls.login, ["signed-out-record"]); assert.equal(f.status.activeId, "private-registration-id");
  await click(button("取消", byTest("chatgpt-account-dialog"))); assert.equal(f.calls.cancel, 1); assert.deepEqual(f.calls.disconnect, []); assert.deepEqual(f.calls.consent, []);
 });
@@ -319,7 +319,7 @@ test("actual invalid_grant recovery preserves remembered identity and stages the
   await act(async () => { await f.service.models(); });
   const status = await f.service.status(); assert.equal(status.available, true); assert.equal(status.accounts[0].connected, false); assert.equal(status.accounts[0].canSignInAgain, true);
   assert.equal(status.accounts[0].id, "fixture"); assert.equal(status.accounts[0].registration, "oaiapp_fixture"); assert.equal(f.saved.registrations[0].tokens, undefined);
-  await click(button("重新登录")); assert(byTest("chatgpt-privacy-notice")); assert(toggle()); assert.equal(await selectedAccountId("select[aria-label=\"已保存的 ChatGPT 账号\"]"), "fixture");
+  await click(button("重新登录")); assert(byTest("chatgpt-privacy-notice")); assert(toggle()); assert.equal(await selectedAccountId("已保存的 ChatGPT 账号"), "fixture");
   assert.equal(f.tokenRequests, 1, "only the injected refresh response was requested"); assert.equal(f.browserAttempts, 0, "staging recovery never starts OAuth");
  } finally { await act(async () => f.service.close()); }
 });
@@ -334,7 +334,7 @@ test("missing eligibility remains compatible but never implies authorization rec
 });
 test("connected setup row retains the email dropdown before muted Manage", async () => {
  fixture(connected()); await mount(<ChatGPTConnection setup />);
- const row = byTest("chatgpt-connection").firstElementChild!; assert.equal(row.children[1], accountDropdown("select[aria-label=\"ChatGPT 账号\"] option")); assert.equal(row.children[2]!.textContent, "管理…"); assert.match(row.children[2]!.className, /text-muted-foreground/);
+ const row = byTest("chatgpt-connection").firstElementChild!; assert.equal(row.children[1], accountDropdown("ChatGPT 账号")); assert.equal(row.children[2]!.textContent, "管理…"); assert.match(row.children[2]!.className, /text-muted-foreground/);
 });
 test("Add accounts applies heading default focus for the pre-auth transition", async () => {
  const previous = HTMLElement.prototype.focus; const focused: HTMLElement[] = [];

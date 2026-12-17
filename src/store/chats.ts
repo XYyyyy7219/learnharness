@@ -9,7 +9,8 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
+import { editOutline, type OutlineEdit } from "../core/outline-edit.ts";
+import { createHash, randomUUID } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
@@ -18,6 +19,7 @@ import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
+import { indexLearning, accumulateOutline, validOutline } from "../core/learning-navigation.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -254,6 +256,16 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 	if (hasSideResume && (messages.length < record.messages.length || JSON.stringify(messages.slice(0, record.messages.length)) !== JSON.stringify(record.messages) || messages.slice(record.messages.length).some(m => m.role === "custom" && m.customType === "compaction"))) {
 		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
 	}
+	// Materialize legacy evidence before a truncation. Never migrate on read.
+	if (record.kind !== "practice" && (record.learningOutline === undefined || validOutline(record.learningOutline))) {
+		try {
+			const previous = record.learningOutline ?? accumulateOutline(undefined, indexLearning(record.messages));
+			const next = accumulateOutline(previous, indexLearning(messages));
+			if (next.rows.length) record.learningOutline = next;
+		} catch (error) {
+			console.warn("[learning-outline] preserved previous index", error instanceof Error ? error.name : "invalid history");
+		}
+	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record, options?.nativeSettlement === true);
@@ -406,6 +418,20 @@ function saveSideAntigravityResume(id: string, thread: SideChatThread, expected:
 		stored.antigravityResume = { sessionId: reference.sessionId, messageCount: reference.messageCount, fingerprint: reference.fingerprint };
 	} else delete stored.antigravityResume;
 	writeChat(record, true);
+}
+
+export function updateLearningOutline(id: string, revision: number, edit: OutlineEdit) {
+	const record = getStoredChat(id);
+	if (!record || record.id !== id || record.kind === "practice") return;
+	if (record.learningOutline !== undefined && !validOutline(record.learningOutline)) return;
+	const index = indexLearning(record.messages);
+	const outline = accumulateOutline(record.learningOutline, index);
+	if (outline.revision !== revision) return;
+	const next = editOutline(outline, index, edit, "manual:" + randomUUID());
+	if (!next) return;
+	record.learningOutline = next;
+	writeChat(record, true);
+	return next;
 }
 
 export const chatStore: ChatStore = {

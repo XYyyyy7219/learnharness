@@ -58,7 +58,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
 	firstSourceTextParts,
-	firstTeachingStepByNode,
+	type LearningOutline,
 	cliContextWindowOf,
 	messageAnchorId,
 	sideEntryPoints,
@@ -74,6 +74,7 @@ import {
 	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
+import { LearningDirectory, useLearningNavigation } from "./learning-directory";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
@@ -279,6 +280,7 @@ export function Chat({
 	chatId,
 	title,
 	initialMessages,
+	initialOutline,
 	initialError,
 	initialPrompt,
 	initiallyInFlight,
@@ -289,6 +291,7 @@ export function Chat({
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
+	initialOutline?: LearningOutline;
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -1374,16 +1377,7 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
-	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
-	const planNodeLink = (nodeId: string) => {
-		const step = planTeachingSteps?.get(nodeId);
-		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
-	};
-	const followPlanNode = (href: string) => {
-		setPlanOpen(false);
-		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
-		else window.location.hash = href;
-	};
+	const navigation = useLearningNavigation(chatId, kind === "teach" ? canonicalMessages : undefined, initialOutline, scrollContextRef, () => setPlanOpen(false));
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1803,7 +1797,7 @@ export function Chat({
 					const sourceId = textPartMessageId(part.id);
 					const jumpId = sourceTextJumpId(part, sourceTextParts);
 					return rendered(
-						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-reading-key={part.id} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
 						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
@@ -1821,7 +1815,7 @@ export function Chat({
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
 				case "data-plan-block":
 					// A frozen snapshot — rendered as carried, never re-derived.
-					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => setPlanOpen(true)} />);
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => { navigation.selectArchive(part.id ? navigation.index.markers.get(part.id) : undefined); setPlanOpen(true); }} />);
 				case "tool-quiz":
 				case "tool-probe":
 				case "tool-ask_user_question":
@@ -1968,6 +1962,7 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
+					{kind === "teach" && navigation.toolbar}
 					{planTree && (
 						<Hint label={planOpen ? "关闭计划" : "打开完整计划"} side="bottom">
 							<button
@@ -1976,6 +1971,7 @@ export function Chat({
 								aria-expanded={planOpen}
 								onClick={(e) => {
 									blurAfterPointerClick(e);
+									navigation.selectArchive(undefined);
 									setPlanOpen((open) => !open);
 								}}
 								className={cn(
@@ -2018,6 +2014,7 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
+				{navigation.open && <LearningDirectory navigation={navigation} />}
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2127,7 +2124,7 @@ export function Chat({
 										    applied to learner-authored text ($ stays $, no surprises).
 										    Rendered WITHOUT the Message wrapper — that is the bubble. */
 											<div
-										data-testid="user-message" data-learner-passage="" data-transcript-row=""
+										data-reading-key={"user:" + m.id} data-testid="user-message" data-learner-passage="" data-transcript-row=""
 										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
 										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
 										    no chat side — the user message is a full-width card-color
@@ -2372,7 +2369,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
+				{planOpen && <PlanPopup key={navigation.plan?.id} plans={navigation.index.plans} onSelectPlan={navigation.selectArchive} messages={messages} onClose={() => setPlanOpen(false)} activePlan={navigation.plan} nodeLink={navigation.nodeLink} onFollowNode={navigation.follow} />}
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover

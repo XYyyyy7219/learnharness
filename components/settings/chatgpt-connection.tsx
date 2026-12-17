@@ -276,7 +276,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 				{dialog.kind === "connect" ? <>
 					{status.accounts.length > 0 && <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
 						<ThinSelect ariaLabel="已保存的 ChatGPT 账号" value={registration} onChange={setRegistration} disabled={busy || status.pending}
-							options={[{ value: "", label: "Add another account or workspace" }, ...status.accounts.map(a => ({ value: a.id, label: a.email || "ChatGPT 账号" }))]} />
+							options={[{ value: "", label: "添加其他账号或工作区" }, ...status.accounts.map(a => ({ value: a.id, label: a.email || "ChatGPT 账号" }))]} />
 						{registration && <Button variant="ghost" size="xs" disabled={busy} onClick={() => context.manage(registration)}>管理…</Button>}
 					</div>}
 					<p className="mt-3 text-xs leading-relaxed text-muted-foreground" data-testid="chatgpt-privacy-notice">{chatGPTNotice(web)}</p>

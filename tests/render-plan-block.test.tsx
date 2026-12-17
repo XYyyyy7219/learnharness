@@ -365,7 +365,7 @@ describe("plan popup (live derivation)", () => {
 		assert.equal(html.match(/<a href=/g)?.length, 1);
 		assert.match(html, /data-testid="plan-node-a"[^>]*><rect[^>]*group-hover\/plan-node:fill-accent[^>]*group-focus-visible\/plan-node:stroke-ring/);
 		assert.doesNotMatch(html, /underline|decoration-dotted/);
-		assert.match(html, /data-testid="plan-node-c" data-status="upcoming"><rect[^>]*class="fill-card stroke-border"/);
+		assert.match(html, /data-testid="plan-node-c" data-status="upcoming"><title>尚未关联原讲解<\/title><rect[^>]*class="fill-card stroke-border"/);
 	});
 
 	it("uses the named host cover without a visible heading or inner canvas box", () => {

@@ -56,6 +56,11 @@ const PRODUCT_NAME = "LearnHarness";
 // Must run before the LH_DEV_URL suffix below — dev becomes
 // "LearnHarness-dev".
 app.setName(PRODUCT_NAME);
+// Local test bundles always run beside the installed desktop profile.
+const navigationPreview = require("../package.json").navigationPreview === true;
+if (navigationPreview && !app.commandLine.hasSwitch("user-data-dir")) {
+	app.setPath("userData", path.join(app.getPath("appData"), "LearnHarness Navigation Preview"));
+}
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
@@ -816,7 +821,7 @@ async function main() {
 	// banner channel is live from first paint; the first check and the 24h
 	// interval fire after it below. setupAutoUpdater's contract: failures
 	// are log lines — this can never block boot.
-	setupAutoUpdater();
+	if (!navigationPreview) setupAutoUpdater();
 	// Same sender rule as lh:update:get/check. ipcMain.on has no reply channel,
 	// so an untrusted request is dropped and logged.
 	ipcMain.on("lh:update-install", (event) => {

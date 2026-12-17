@@ -33,6 +33,8 @@ export interface ChatRecord {
 	kind?: ChatKind;
 	/** The session's plan tree, written by the native plan tools. */
 	tree?: PlanTree;
+	/** Browsing metadata only. Not part of the agent transcript or graph. */
+	learningOutline?: import("../learning-navigation.ts").LearningOutline;
 	/** Append-only usage log, separate from message history: one entry per billed
 	 * turn, deduplicated by request identity. messageId associates usage with the
 	 * transcript; token/cost aggregates are computed from the log at read time. */

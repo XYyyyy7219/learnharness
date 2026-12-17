@@ -18,7 +18,7 @@ import {
 	type PlanLayout,
 } from "@/components/plan-layout";
 import type { PlanBlockData, PlanNodeStatus, PlanTree } from "@/src/core";
-import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
+import { derivedNodeStatus, derivePlanStatuses, readLessonTree } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner } from "./interaction-layers";
@@ -469,6 +469,7 @@ export function PlanDiagram({
 						data-testid={`plan-node-${n.id}`}
 						data-status={status}
 					>
+						{nodeLink && !link && <title>尚未关联原讲解</title>}
 						{/* Rectangular — no corner rounding (owner). */}
 						<rect
 							width={w}
@@ -571,7 +572,7 @@ export function latestTree(messages: readonly PopupMessage[]): PlanTree | null {
 			const part = parts[p]!;
 			if (!part.type.startsWith("tool-plan_") || part.state !== "output-available") continue;
 			const output = part.output as { tree?: PlanTree } | undefined;
-			if (output?.tree && Array.isArray(output.tree.nodes)) return output.tree;
+			if (output?.tree) return readLessonTree(output.tree) ?? null;
 		}
 	}
 	return null;
@@ -598,16 +599,19 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePlan, plans, onSelectPlan }: {
 	messages: readonly PopupMessage[];
+	activePlan?: import("@/src/core").LessonPlan;
+	plans?: import("@/src/core").LessonPlan[];
+	onSelectPlan?: (id?: string) => void;
 	onClose: () => void;
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
 	onFollowNode?: (href: string) => void;
 }) {
-	const tree = useMemo(() => latestTree(messages), [messages]);
+	const tree = useMemo(() => activePlan?.tree ?? latestTree(messages), [messages, activePlan]);
 	const statuses = useMemo(
-		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
-		[tree, messages],
+		() => activePlan ?? (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
+		[activePlan, tree, messages],
 	);
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
@@ -755,6 +759,10 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
 			role="region" aria-label="完整计划"
 			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="关闭" binding="escape" side="left">{button}</Hint> }}>
+			{plans && plans.length > 1 && <select aria-label="切换计划" className="absolute top-3 left-3 z-10 max-w-[70%] rounded-md border bg-background px-3 py-1.5 text-sm"
+				value={activePlan?.id} onChange={e => onSelectPlan?.(e.target.value === plans.at(-1)?.id ? undefined : e.target.value)}>
+				{plans.map((p, i) => <option key={p.id} value={p.id}>{i === plans.length - 1 ? "当前计划" : "历史计划 " + (i + 1)} · {p.tree.nodes[0]?.title}</option>).reverse()}
+			</select>}
 			<div
 				ref={viewportRef}
 				data-plan-viewport=""

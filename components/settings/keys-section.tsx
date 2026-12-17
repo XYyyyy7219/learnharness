@@ -639,7 +639,7 @@ export function KeysSection({
 				<AntigravityInstallationStatus />
 			</SettingsGroup>
 
-			<SettingsGroup label="Dictation" testid="group-dictation">
+			<SettingsGroup label="语音听写" testid="group-dictation">
 				<DictationEngineSetting />
 				{DICTATION_KEY_ROWS.map(item => {
 					const status = item.engine === "deepgram" ? deepgram : statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
@@ -661,7 +661,7 @@ export function KeysSection({
 					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
 				</>}
 			</SettingsGroup>
-			<SettingsGroup label="Search" testid="group-search">
+			<SettingsGroup label="搜索" testid="group-search">
 				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}

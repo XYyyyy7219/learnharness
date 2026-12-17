@@ -371,7 +371,7 @@ test("catalog reads publish status without requesting another catalog read", asy
 		const first = await f.service.models(false);
 		assert.deepEqual(first.models, []);
 		assert.equal(first.status.accounts[0].connected, true);
-		assert.match(first.status.catalogError, /model catalog is unavailable/);
+		assert.match(first.status.catalogError, /模型目录不可用/);
 		assert.ok(first.authorityRevision > healthy.authorityRevision);
 		assert.deepEqual(catalogPushes.slice(before), [false]);
 
