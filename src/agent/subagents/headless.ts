@@ -203,7 +203,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 			path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
 			"--browser-service",
 		];
-		proc = spawn(binary, appArgs, {
+		proc = spawn(/* turbopackIgnore: true */ binary, appArgs, {
 			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
 			// always present in a real process.env.
 			env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
@@ -653,6 +653,9 @@ async function renderPdfPages(
 	// (Skia in-process instead of a DOM canvas). Text-side pdf tools never
 	// needed a browser; now renders don't either.
 	const data = new Uint8Array(fs.readFileSync(path.resolve(pdfPath)));
+	// Standard-font data as a directory path (live-smoke finding 2026-09-19:
+	// without it pdfjs renders non-embedded standard fonts via fallback);
+	// verbosity 0 = errors only (JBIG2 noise on scanned PDFs).
 	const { doc, task } = await openPdfBytes(data);
 	try {
 		const out: RenderedPdfPage[] = [];

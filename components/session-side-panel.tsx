@@ -21,6 +21,7 @@ export function SessionSidePanel({ title, width = 0.55, collapsed = false, row, 
 	children: ReactNode;
 }) {
 	const [rowWidth, setRowWidth] = useState(() => row.clientWidth);
+	const [toolsHidden, setToolsHidden] = useState(false);
 	const [dragWidth, setDragWidth] = useState<number>();
 	const drag = useRef<{ id: number; width: number } | null>(null);
 	const expand = useRef<HTMLButtonElement>(null);
@@ -44,7 +45,7 @@ export function SessionSidePanel({ title, width = 0.55, collapsed = false, row, 
 		expand.current?.focus();
 	}
 
-	return <aside aria-label={title} data-session-plugin-panel="" data-session-plugin-panel-expanded={open ? "" : undefined}
+	return <aside aria-label={title} data-session-plugin-panel="" data-pdf-tools-hidden={toolsHidden || undefined} data-session-plugin-panel-expanded={open ? "" : undefined}
 		data-plugin-shortcut-owner={pluginId} className="relative flex h-full shrink-0 border-l border-border bg-background"
 		style={{ width: open ? (dragWidth ?? panelWidth) + handleWidth : 36 }}
 		onKeyDown={event => { if (event.key === "Enter" && !event.defaultPrevented) event.stopPropagation(); }}>
@@ -80,6 +81,11 @@ export function SessionSidePanel({ title, width = 0.55, collapsed = false, row, 
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<div className={open ? "flex shrink-0 items-center gap-1 px-2 py-1" : "flex flex-col items-center gap-1 py-1"}>
 				{open && <div className="mr-auto truncate text-sm font-medium">{title}</div>}
+				{open && pluginId === "pdf-reader" && <button type="button" aria-expanded={!toolsHidden}
+					className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+					onClick={() => setToolsHidden(hidden => !hidden)}>
+					{toolsHidden ? "展开工具栏" : "收起工具栏"}
+				</button>}
 				<button ref={expand} type="button" className="size-7 rounded hover:bg-accent disabled:opacity-40"
 					aria-label={open ? "折叠侧栏" : "展开侧栏"} aria-expanded={open} disabled={!canExpand}
 					title={canExpand ? (open ? "折叠侧栏" : "展开侧栏") : "窗口过窄，请扩大窗口"}

@@ -2,6 +2,7 @@
   "apiVersion": 1,
   "id": "rich-code-blocks",
   "name": "富代码块",
+  "icon": "square-code",
   "version": "0.1.0",
   "minAppVersion": "0.4.1",
   "description": "将 SMILES、ABC 和 TikZ 代码块渲染为静态化学结构、乐谱和技术插图。",

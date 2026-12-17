@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus, type UserSettings } from "@/src/core";
+import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_ALIASES, type ClaudeCodeStatus, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "./controls";
@@ -8,7 +8,7 @@ import { Toggle } from "./controls";
 export function claudeCodeStatusLabel(status: ClaudeCodeStatus | null): string {
 	switch (status?.state) {
 		case "not-found": return "未找到";
-		case "meets-minimum": return `版本 ${status.version} · 满足最低要求`;
+		case "meets-minimum": return `Version ${status.version} · ${CLAUDE_CODE_MODEL_ALIASES.length} model aliases`;
 		case "update-required": return `版本 ${status.version} · 需要更新`;
 		default: return "无法检查版本";
 	}
@@ -109,9 +109,9 @@ export function ClaudeCodeInstallationStatus() {
 				<span role="status" className="text-xs text-muted-foreground">{busy ? "正在检查…" : claudeCodeStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh()} data-testid="claude-code-check-again">重新检查</Button>
 			</div>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">请在终端安装并登录 Claude Code，然后在此选择 Claude Code 模型。</strong> LearnHarness 会按需启动它，无需常驻后台。</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">此处只检查安装和版本。登录、模型权限、配额和计费由 Claude Code 管理。最低版本 v{CLAUDE_CODE_MINIMUM_VERSION}+. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">查看配置说明 ↗</a></p>
-			<p className="text-xs leading-relaxed text-muted-foreground">请独立核实 AI 提供的信息，其中可能含有错误、遗漏、误导或过时内容。</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and authenticate Claude Code in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Checks version only—not authentication, model access, or quota. Claude Code controls billing. Requires v{CLAUDE_CODE_MINIMUM_VERSION}+. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">查看配置说明 ↗</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Independently verify factual AI claims; they may be inaccurate, incomplete, misleading or outdated.</p>
 		</>}
 	</div>;
 }

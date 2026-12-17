@@ -2,6 +2,7 @@
   "apiVersion": 1,
   "id": "coding-questions",
   "name": "编程题",
+  "icon": "code-xml",
   "version": "0.1.0",
   "minAppVersion": "0.4.1",
   "description": "提供教学和编程练习的语法高亮。使用已安装的工具自动执行测试，本地代码以当前用户权限运行，未启用沙箱。",

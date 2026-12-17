@@ -4,7 +4,7 @@
  * "A — composer CTA + send interception"): chats cannot start until the
  * user has picked all three model slots — there are no defaults for 33
  * providers. The graph view's new-session dock (the app's home, where
- * chats start) shows a "Set up your models" CTA while unconfigured;
+ * chats start) shows a "配置模型" CTA while unconfigured;
  * submitting a topic — or sending on /chat/new — opens THIS dialog with
  * the draft preserved; Save stores the slots — the draft WAITS in the
  * composer, the learner sends it themselves (owner ruling 2026-10-09:
@@ -45,7 +45,7 @@ import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
-import { useModelCatalog } from "@/components/model-catalog";
+import { MODEL_CATALOG_LOAD_ERROR, useModelCatalog } from "@/components/model-catalog";
 import { savedSlotsConfigured } from "@/components/setup-cta";
 import { Hint } from "@/components/ui/hint";
 import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from "@/components/settings/keys-section";
@@ -260,6 +260,9 @@ export function SetupDialog(props: SetupDialogProps) {
 function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
+	const catalogFailure = failed
+		? MODEL_CATALOG_LOAD_ERROR
+		: catalog?.providers.find((provider) => provider.catalogError)?.catalogError;
 	const providerStageSeen = useRef(false);
 	const connectionCloseRequested = useRef(false);
 	const [picked, setPicked] = useState(() => prefillFromSlots(catalog?.models ?? [], catalog?.slots));
@@ -323,7 +326,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		});
 	}, [catalog]);
 
-	const stage = setupStage(catalog?.providers ?? null);
+	const stage = setupStage(catalog?.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
 	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
 		if (stage === "keys") providerStageSeen.current = true;
@@ -378,7 +381,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		setKeySaving(false);
 		if (!res || !res.ok) {
 			const body = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
-			setKeyError(res ? (body?.error ?? `Save failed (${res.status})`) : "Save failed. Check your connection and try again.");
+			setKeyError(res ? (body?.error ?? `Save failed (${res.status})`) : "保存失败。请检查连接后重试。");
 			return;
 		}
 		setKeyProvider(null);
@@ -451,9 +454,9 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 </Hint>
 				</header>
 
-				{failed && (
+				{catalogFailure && (
 					<p role="alert" data-testid="setup-catalog-error" className="px-6 py-3 text-sm text-foreground">
-						无法加载模型目录。请检查连接后重试。 <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>重试</button>
+						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>重试</button>
 					</p>
 				)}
 				{stage === "loading" ? (

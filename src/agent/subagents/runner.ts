@@ -84,6 +84,8 @@ export interface JobRunnerDeps {
 	 *  EMPTY → undefined; runJob then refuses the spawn honestly instead
 	 *  of guessing a model. */
 	engineFor?: (role: ModelRole) => PiEngine | undefined | Promise<PiEngine | undefined>;
+	/** Optional native catalog refresh before resolving a saved model pin. */
+	prepareEngine?: (role: ModelRole) => Promise<void> | undefined;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
 	 *  provider fresh per job — server/search.ts composition injected by
 	 *  the wiring; null = honestly unavailable (the researcher's web_search
@@ -246,7 +248,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		try {
 			let engine: PiEngine | undefined;
 			try {
-				engine = await pickEngine(job.kind);
+				const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
+				if (preparation) await preparation;
+				if (controller.signal.aborted || !stillRunning(jobId)) return;
+				const selected = pickEngine(job.kind);
+				engine = selected instanceof Promise ? await selected : selected;
 			} catch (error) {
 				await refuse(error instanceof Error ? error.message : String(error));
 				return;

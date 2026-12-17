@@ -37,6 +37,8 @@ const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 const PERSONAL_PROMPTS_DIR = path.join(PATHS.root, "profiles", "personal-v1");
 const PERSONAL_SEGMENTS = new Set(personalSegments);
 const LEARNING_MODES_SEGMENT = "shared/05-learning-modes.md";
+const SAVED_SESSION_EVIDENCE_FILE = "18-saved-session-evidence.md";
+export const SAVED_SESSION_EVIDENCE_SEGMENT = `shared/${SAVED_SESSION_EVIDENCE_FILE}`;
 
 /** Shared fragments the PRACTICE agent composes: the VOICE, ACCURACY,
  *  and MENTAL-MODEL chunks joined the formatting guide (owner rounds 13
@@ -44,7 +46,8 @@ const LEARNING_MODES_SEGMENT = "shared/05-learning-modes.md";
  *  truth contract, and the thinking-fields doctrine are ONE law across
  *  every agent. The question/confidence/file mechanics stay out
  *  (practice has no such tools). */
-const PRACTICE_SHARED_FRAGMENTS = ["05-learning-modes.md", "10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-side-conversations.md", "40-formatting.md"];
+const PRACTICE_SHARED_FRAGMENTS = ["05-learning-modes.md", "10-voice.md", "15-accuracy.md", "16-mental-model.md", "17-learning-evidence.md",
+	SAVED_SESSION_EVIDENCE_FILE, "35-side-conversations.md", "40-formatting.md"];
 
 /** Keep the textbook handoff and tools in sync with the effective learning modes. */
 export function learningModesEnabled(switches?: Record<string, boolean>): boolean {
@@ -106,7 +109,7 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
 	}
 	const sharedDir = path.join(PROMPTS_DIR, "shared");
 	if (fs.existsSync(sharedDir)) {
-		// The practice allowlist (owner, 2026-10-04 late): formatting only.
+		// Practice shares selected doctrine, not the teaching mechanics.
 		const allow = agent === "practice" ? PRACTICE_SHARED_FRAGMENTS : null;
 		const sharedFragments = fs
 			.readdirSync(sharedDir)

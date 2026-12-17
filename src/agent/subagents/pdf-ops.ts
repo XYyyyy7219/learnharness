@@ -58,6 +58,15 @@ export function standardFontsDir(): string {
 	return pdfAssetDir("standard_fonts");
 }
 
+/** pdfjs's bundled WASM image decoders (jbig2.wasm for JBIG2/CCITT fax
+ *  and openjpeg.wasm for JPEG 2000; qcms_bg.wasm lives in the same dir).
+ *  Without this dir pdfjs cannot load those decoders in node and paints
+ *  the images as nothing, so scanned pages render blank. Same trailing
+ *  slash rule as standardFontsDir. */
+export function pdfWasmDir(): string {
+	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "wasm") + "/";
+}
+
 async function openDocument(filePath: string) {
 	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)));
 }
@@ -69,13 +78,11 @@ async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoa
 	signal?.throwIfAborted();
 	const pdfjs = await loadPdfjs();
 	signal?.throwIfAborted();
-	// Scanned pages can rely on the local CCITT/JBIG2 or JPEG 2000 decoder.
-	return pdfjs.getDocument({
-		data,
-		standardFontDataUrl: standardFontsDir(),
-		wasmUrl: pdfAssetDir("wasm"),
-		verbosity: 0,
-	});
+	// The legacy build in plain node runs on a main-thread fake worker (no
+	// workerSrc needed); teardown is the loading task's destroy().
+	// verbosity 0 = errors only — scanned PDFs (JBIG2 XObjects) otherwise
+	// flood the log with per-page warnings (live-smoke finding 2026-09-19).
+	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
 }
 
 /** Open caller-owned bytes (pdfjs may transfer them). The caller owns task destruction. */
