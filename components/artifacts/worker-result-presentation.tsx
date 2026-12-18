@@ -1,14 +1,15 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CheckIcon, ChevronRight } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 
 /** Shared research/PDF completion grammar. The host owns the summary; only
  * the expanded body is replaceable by a plugin renderer. */
-export function WorkerResultDetails({ heading, children, icon = <CheckIcon className="size-3.5" />, testId, headerTestId, headerTooltip, disclosure = "labels", viewLabel = "view brief", hideLabel = "hide brief" }: {
+export function WorkerResultDetails({ heading, children, deferBody = false, icon = <CheckIcon className="size-3.5" />, testId, headerTestId, headerTooltip, disclosure = "labels", viewLabel = "view brief", hideLabel = "hide brief" }: {
 	heading: ReactNode;
 	children: ReactNode;
+	deferBody?: boolean;
 	icon?: ReactNode;
 	testId?: string;
 	headerTestId?: string;
@@ -18,6 +19,9 @@ export function WorkerResultDetails({ heading, children, icon = <CheckIcon class
 	viewLabel?: string;
 	hideLabel?: string;
 }) {
+	// Closed PDF and research briefs can contain hundreds of formulas.
+	// Keep the body mounted after its first expansion.
+	const [visited, setVisited] = useState(false);
 	const summary = (
 		<summary data-testid={headerTestId} className="relative flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
 			{icon}
@@ -31,9 +35,9 @@ export function WorkerResultDetails({ heading, children, icon = <CheckIcon class
 		</summary>
 	);
 	return (
-		<details data-testid={testId} className="group w-full text-xs text-muted-foreground">
+		<details onToggle={deferBody ? event => { if (event.currentTarget.open) setVisited(true); } : undefined} data-testid={testId} className="group w-full text-xs text-muted-foreground">
 			{headerTooltip ? <Hint label={headerTooltip}>{summary}</Hint> : summary}
-			<div className="mt-2">{children}</div>
+			<div className="mt-2">{(!deferBody || visited) && children}</div>
 		</details>
 	);
 }

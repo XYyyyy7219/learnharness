@@ -11,29 +11,10 @@ import { cn } from "@/lib/utils";
 import { Hint } from "./ui/hint";
 import { latestTree, PlanPopup, type PopupMessage } from "./plan-block";
 
-type Stop = { key: string; offset: number };
+import { capture } from "./reading-position";
+import type { ReadingPosition as Stop } from "../electron/reading-position-codec.cjs";
 const chip = "lh-no-drag inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-accent";
 const action = "rounded px-2 py-1 text-xs hover:bg-accent disabled:cursor-default disabled:opacity-50";
-
-function capture(main: HTMLElement): Stop | undefined {
-	const top = main.getBoundingClientRect().top;
-	const targets = main.querySelectorAll<HTMLElement>("[data-reading-key]");
-	// Prefer the paragraph crossing the top edge, including the offset inside
-	// long answers. Searching from the viewport avoids forcing the entire DOM.
-	const rect = main.getBoundingClientRect();
-	const atTop = main.ownerDocument.elementFromPoint?.(rect.left + rect.width / 2, top + 12)?.closest<HTMLElement>("[data-reading-key]");
-	let target = atTop && main.contains(atTop) ? atTop : undefined;
-	if (!target) {
-		let low = 0, high = targets.length;
-		while (low < high) {
-			const mid = (low + high) >>> 1;
-			if (targets[mid]!.getBoundingClientRect().bottom <= top) low = mid + 1;
-			else high = mid;
-		}
-		target = targets[Math.min(low, targets.length - 1)];
-	}
-	if (target?.dataset.readingKey) return { key: target.dataset.readingKey, offset: target.getBoundingClientRect().top - top };
-}
 
 function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | undefined, initial: LearningOutline | undefined,
 	scroll: RefObject<SessionScrollContext | null>, closePlan: () => void) {

@@ -29,7 +29,7 @@ import { WorkerResultDetails } from "@/components/artifacts/worker-result-presen
  *   plugin — the separate later task outcome, with an optional registered
  *     tool renderer and a persisted readable fallback (the call keeps its ack).
  */
-export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
+export function SubagentSteerCard({ message, deferBrief }: { message: LhViewMessage; deferBrief?: boolean }) {
 	const artifactPart = message.parts.find((p) => p.type === "data-subagent-artifact");
 	const data = artifactPart?.data as SubagentArtifactData | undefined;
 	// The abort steer (2026-09 dock semantics): its message-type part is
@@ -63,13 +63,13 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			return isSubagentFailure("research", data.result as ResearchResult) ? (
 				<ResearchBriefCard output={data.result} />
 			) : (
-				<ResearchCompleteBadge result={data.result as ResearchResult} />
+				<ResearchCompleteBadge deferBrief={deferBrief} result={data.result as ResearchResult} />
 			);
 		case "pdf":
 			return isSubagentFailure("pdf", data.result as PdfResult) ? (
 				<PdfBriefCard output={data.result} />
 			) : (
-				<PdfCompleteBadge result={data.result as PdfResult} />
+				<PdfCompleteBadge deferBrief={deferBrief} result={data.result as PdfResult} />
 			);
 		case "demo":
 			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
@@ -95,12 +95,12 @@ function AbortedBadge({ kind }: { kind: string }) {
  * too long to inline by default and the teacher's wake turn weaves it in;
  * the badge marks delivery, the collapsed details carries the full text
  * + consulted pages. */
-function PdfCompleteBadge({ result }: { result: PdfResult }) {
+function PdfCompleteBadge({ result, deferBrief }: { deferBrief?: boolean; result: PdfResult }) {
 	// The honest count is READ pages (extract/render — sources v1 split);
 	// the ?? is runtime tolerance for pre-split persisted steers.
 	const readPages = result.pagesRead ?? result.pagesConsulted;
 	return (
-		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
+		<WorkerResultDetails deferBody={deferBrief} testId="pdf-complete-badge" heading={<>
 				<span className="font-medium uppercase tracking-wide">PDF</span>
 				<span>阅读完成</span>
 				{readPages.length > 0 && (
@@ -119,9 +119,9 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
  * rides along in a collapsed <details> (the wave-1 "view full research"
  * affordance): full markdown + sources, one click away, no extra fetch —
  * the artifact part in the record is the single source of truth. */
-function ResearchCompleteBadge({ result }: { result: ResearchResult }) {
+function ResearchCompleteBadge({ result, deferBrief }: { deferBrief?: boolean; result: ResearchResult }) {
 	return (
-		<WorkerResultDetails testId="research-complete-badge" heading={<>
+		<WorkerResultDetails deferBody={deferBrief} testId="research-complete-badge" heading={<>
 				<span className="font-medium uppercase tracking-wide">研究</span>
 				<span>complete</span>
 				{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}

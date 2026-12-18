@@ -12,7 +12,12 @@ export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "sto
 export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null): void {
 	const node = "startContainer" in target ? target.startContainer : target;
 	const main = context?.scrollRef.current;
-	if (main?.contains(node)) context!.stopScroll();
+	if (main?.contains(node)) {
+		context!.stopScroll();
+		if (node instanceof HTMLElement && node.hasAttribute("data-reading-key")) {
+			node.dispatchEvent(new Event("lh:reveal-passage"));
+		}
+	}
 	for (let element = node.parentElement; element && scope.contains(element); element = element.parentElement) {
 		const view = element.ownerDocument.defaultView;
 		const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;

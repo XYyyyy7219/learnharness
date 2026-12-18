@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type RefObject } from "react";
 import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "lucide-react";
 import { kbdEventForAction, stepSessionMatch } from "@/src/core";
 import {
@@ -57,12 +57,14 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
  * keeps the query/reading position; changing sessions resets all local state.
  * The bar lives outside scopeRef, so it never finds its own query or count. */
-export function SessionFind({ scopeRef, scrollContextRef }: {
+export function SessionFind({ scopeRef, scrollContextRef, revealHistory }: {
+	revealHistory?: () => void;
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
+	const [preparing, prepare] = useTransition();
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState({ index: -1, count: 0 });
 	useEffect(injectFindStyles, []);
@@ -82,6 +84,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	useEffect(() => {
 		const onFind = () => {
 			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
+			if (!open && revealHistory) prepare(revealHistory);
 			if (!open) previousFocus.current = document.activeElement as HTMLElement | null;
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
@@ -89,7 +92,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		};
 		window.addEventListener(kbdEventForAction("find"), onFind);
 		return () => window.removeEventListener(kbdEventForAction("find"), onFind);
-	}, [open, controller, scopeRef]);
+	}, [open, controller, scopeRef, revealHistory]);
 
 	useEffect(() => {
 		if (!open || !isInteractionScopeEligible(scopeRef.current, controller)) return;
@@ -107,7 +110,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	}, [open, close, controller, scopeRef]);
 
 	useEffect(() => {
-		if (!open || !scopeRef.current) return;
+		if (!open || preparing || !scopeRef.current) return;
 		const scope = scopeRef.current;
 		let frame: number | null = null;
 		const refresh = (selectFirst: boolean) => {
@@ -140,13 +143,14 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			if (frame !== null) window.cancelAnimationFrame(frame);
 			clearSessionFindHighlights();
 		};
-	}, [open, query, scopeRef, scrollContextRef]);
+	}, [open, preparing, query, scopeRef, scrollContextRef]);
 
 	// Also clear on a session switch when Find was already closed.
 	useEffect(() => clearSessionFindHighlights, []);
 
 	const step = (direction: 1 | -1) => {
 		const ranges = rangesRef.current;
+		if (preparing) return;
 		const index = stepSessionMatch(indexRef.current, ranges.length, direction);
 		indexRef.current = index;
 		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
@@ -189,7 +193,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 				className="lh-input min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
 			/>
 			<output aria-live="polite" data-testid="session-find-count" className="shrink-0 text-xs tabular-nums text-muted-foreground">
-				{query ? `${result.index + 1}/${result.count}` : ""}
+				{preparing ? "正在载入历史…" : query ? `${result.index + 1}/${result.count}` : ""}
 			</output>
 			<button type="button" aria-label="上一处匹配" title="上一处匹配（Shift+Enter）" className={buttonClass}
 				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(-1)}>

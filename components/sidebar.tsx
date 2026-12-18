@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -338,10 +338,12 @@ export function SessionRow({
 	/** Right-click opens the context menu (wave 6: Rename / Delete). */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
+	const [opening, startOpening] = useTransition();
 	return (
 		<button
 			type="button"
-			onClick={onOpen}
+			aria-busy={opening || undefined}
+			onClick={() => startOpening(onOpen)}
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			data-session-id={chat.id}
@@ -349,6 +351,7 @@ export function SessionRow({
 				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent",
 				compact ? SIDEBAR_COMPACT_ROW : "py-2",
 				active && "bg-accent",
+				opening && !active && "bg-accent/60 shadow-[inset_3px_0_var(--primary)]",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-inset ring-border",
 			)}
 			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft }}

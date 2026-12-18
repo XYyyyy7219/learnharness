@@ -28,7 +28,9 @@ import {
 	ConversationEmptyState,
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { ReadingPositionTracker } from "./reading-position";
+import { TranscriptPassage, transcriptWindow } from "./transcript-window";
+import { Message, MessageContent } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -381,6 +383,7 @@ export function Chat({
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
+	const transcriptView = useMemo(() => transcriptWindow(chatId, scrollContextRef), [chatId]);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
@@ -1790,9 +1793,9 @@ export function Chat({
 					const sourceId = textPartMessageId(part.id);
 					const jumpId = sourceTextJumpId(part, sourceTextParts);
 					return rendered(
-						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-reading-key={part.id} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-						</div>, part.text?.trim() ? "visible" : "plain-tool",
+						<TranscriptPassage key={part.id || pi} view={transcriptView} anchor={jumpId ? messageAnchorId(jumpId) : undefined}
+							readingKey={part.id} sourceId={sourceId ?? undefined} text={part.text} streaming={streamingMarkdown}
+							defer={mi < newestTurnFrom} />, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				}
 				case "reasoning":
@@ -1984,7 +1987,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind revealHistory={transcriptView.revealAll} scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
 				<DirectoryPanel />
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
@@ -2006,7 +2009,7 @@ export function Chat({
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
 									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
 									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+									<SubagentSteerCard deferBrief key={m.id || `m-${mi}`} message={m} />
 								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
 								// The probe→teach handoff wake (custom-message scheme): the
 								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
@@ -2179,6 +2182,7 @@ export function Chat({
 						    effect reports before paint). */}
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
+					<ReadingPositionTracker chatId={chatId} />
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
 				    INSIDE the overlay now (owner refinement round, 2026-09-24):

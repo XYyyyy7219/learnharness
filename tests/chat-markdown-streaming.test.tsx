@@ -66,7 +66,7 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		const thinking = { ...partial, content: [...partial.content, { type: "thinking" as const, thinking: "One more thought" }] };
 		await frame("message_update", thinking);
 		assert.equal(readSourceText(source()).text, "a **bold", "the preceding prose is already complete");
-		assert.match(document.body.textContent ?? "", /Thinking\.\.\./);
+		assert.match(document.body.textContent ?? "", /正在思考…/);
 
 		const output = { ...thinking, stopReason: "toolUse" as const, content: [...thinking.content, fauxToolCall("send_to_user", { message: "next **emphasis" }, { id: "send" })] };
 		await frame("message_update", output);
@@ -168,7 +168,7 @@ for (const previous of ["plain tool", "prose"] as const) {
 			const read = toolStep("read");
 			const placeholder = '[data-slot="collapsible-trigger"]';
 			await emit({ type: "message_start", message: { ...read, content: [] } });
-			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+			assert.match(document.querySelector(placeholder)?.textContent ?? "", /正在思考/);
 			assert.equal(countDividers(document), separators, "while the Thinking row is empty");
 			await emit({ type: "message_update", message: read });
 			assert.equal(document.querySelector(placeholder), null);
@@ -186,7 +186,7 @@ test("a divider appears once real thinking arrives after a plain tool", async ()
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /Thinking/);
+		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /正在思考/);
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		const thought = { ...empty, content: [fauxThinking("First thought")] };
 		await emit({ type: "message_update", message: thought });
@@ -201,7 +201,7 @@ test("the rule after prose stays as Thinking becomes a blank text frame and then
 		const empty = { ...fauxAssistantMessage([]), id: "next-prose" };
 		const placeholder = '[data-slot="collapsible-trigger"]';
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+		assert.match(document.querySelector(placeholder)?.textContent ?? "", /正在思考/);
 		assert.equal(countDividers(document), 1, "while the Thinking row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("")] } });
 		assert.equal(document.querySelector(placeholder), null);

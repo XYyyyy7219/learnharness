@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { messageAnchorId, type TutorCitation } from "@/src/core";
 import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
 import { resolveCitationRange, sourceElements } from "./selection-text";
@@ -84,6 +85,13 @@ export function revealCitationSource({ transcript, scroll, citation, currentChat
 	currentChatId: string;
 	navigate: (href: string) => void;
 }): RevealPlan {
+	// The quote selector needs the full native message before mapping offsets.
+	if (transcript && citation.chatId === currentChatId) {
+		const pending = sourceElements(transcript, citation.messageId).filter(el => el.querySelector("[data-pending-passage]"));
+		if (pending.length) flushSync(() => {
+			for (const el of pending) el.dispatchEvent(new Event("lh:reveal-passage"));
+		});
+	}
 	const range = transcript && citation.chatId === currentChatId ? resolveCitationRange(transcript, citation.messageId, citation) : null;
 	const message = transcript
 		? (transcript.ownerDocument.getElementById(messageAnchorId(citation.messageId)) ?? sourceElements(transcript, citation.messageId)[0] ?? null)

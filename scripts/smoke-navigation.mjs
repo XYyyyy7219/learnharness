@@ -14,6 +14,8 @@ process.env.LH_DATA_DIR = path.join(profile, "data");
 const { chatStore } = await import("../src/store/chats.ts");
 const chat = chatStore.createChat("大学物理 · 狭义相对论");
 const file = path.join(profile, "data", "chats", chat.id + ".json");
+const { buildSubagentSteer } = await import("../src/core/contracts/jobs.ts");
+const other = chatStore.createChat("会话切换 · 参照课");
 const messages = [];
 const text = text => ({ type: "text", text });
 function user(content) { messages.push({ id: "u" + messages.length, role: "user", timestamp: Date.now(), content }); }
@@ -45,7 +47,7 @@ user("继续讲时空度量。");
 teach("interval","interval","9.2 时空度量的相对性","测量一根运动尺的长度，需要在观察者所在参考系中同时测量尺的两端。");
 for (let i = 0; i < 160; i++) {
 	user("第 " + (i + 1) + " 次练习 · 如何判断两个事件是否同时发生？");
-	say("practice" + i, "先明确参考系，再比较两地已经同步的时钟。两事件的时间坐标相等，才称它们在这个参考系中同时发生。");
+	say("practice" + i, i === 76 ? "历史定位实验\n\n" + "选定参考系后计算 $E=mc^2$。\n\n".repeat(48) : "先明确参考系，再比较两地已经同步的时钟。两事件的时间坐标相等，才称它们在这个参考系中同时发生。");
 }
 user("进入下一章。");
 plan(["10.1 热力学系统", "10.2 平衡态", "10.3 温度"]);
@@ -53,6 +55,12 @@ teach("intro","ten","10.1 热力学系统","选定研究对象，并区分系统
 for (let i = 0; i < 8; i++) { user("复习问题 " + (i + 1)); say("tail" + i,"可以先从系统边界入手，再判断是否有能量交换。"); }
 chatStore.saveMessages(chat.id, messages);
 const before = fs.readFileSync(file, "utf8");
+chatStore.saveMessages(other.id, [...messages.slice(-2), buildSubagentSteer(
+	{ id: "summary", kind: "pdf", toolCallId: "pdf-1" },
+	{ path: "book.pdf", question: "公式", brief: "摘要中的公式 $E=mc^2$", pagesRead: [1], pagesConsulted: [1] },
+)]);
+const otherFile = path.join(profile, "data", "chats", other.id + ".json");
+const otherBefore = fs.readFileSync(otherFile, "utf8");
 assert.equal(JSON.parse(before).learningOutline.rows.length, 3);
 console.log("Fixture", profile, messages.length);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(LH_|ELECTRON_RUN_AS_NODE|OPENAI_|ANTHROPIC_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)/i.test(key)));
@@ -100,6 +108,75 @@ for (let round = 0; round < 2; round++) {
 		const dir = '[data-testid="outline-chip"]', map = '[data-testid="plan-chip"]', node = '[data-testid="plan-node-intro"]';
 		await page.waitForSelector(dir);
 		await delay(1800);
+		const history = '[data-reading-key="practice76-t0"]';
+		const switchTo = async id => {
+			await click('button[data-session-id="' + id + '"]');
+			await page.waitForFunction(id => location.pathname.endsWith("/" + id), { timeout: 7000 }, id);
+			await page.waitForSelector(dir);
+		};
+		const offset = () => page.$eval(history, el =>
+			el.getBoundingClientRect().top - el.closest('[role="log"]').firstElementChild.getBoundingClientRect().top);
+		const readMiddle = async () => {
+			// Enter the old row and allow its deferred typesetting to finish.
+			await page.$eval(history, el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+			await page.waitForSelector(history + " .katex", { timeout: 5000 });
+			await delay(550);
+			await page.$eval(history, el => {
+				const main = el.closest('[role="log"]').firstElementChild;
+				main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top + 480;
+			});
+		};
+		const verifyReading = async stage => {
+			await page.waitForSelector(history + " .katex", { timeout: 5000 });
+			await delay(1050);
+			const top = await offset();
+			assert(Math.abs(top + 480) <= 4, stage + ": " + top);
+			console.log(stage, Math.round(top));
+		};
+		if (round === 0) {
+			assert(await page.$(history + " [data-pending-passage]"), "distant math is deferred");
+			await page.keyboard.down("Control"); await page.keyboard.press("f"); await page.keyboard.up("Control");
+			await page.waitForSelector('[data-testid=session-find] input', {timeout: 5000});
+			await page.keyboard.sendCharacter("历史定位实验");
+			await page.waitForFunction(() => document.querySelector('[data-testid=session-find-count]')?.textContent === "1/1", {timeout: 10000});
+			await page.keyboard.press("Escape");
+			await page.waitForSelector('[data-testid=session-find]', { hidden: true });
+			await page.waitForSelector(history + " .katex");
+			await readMiddle();
+			await verifyReading("Before switching");
+			await switchTo(other.id);
+			const badge = '[data-testid=pdf-complete-badge]';
+			await page.waitForSelector(badge);
+			assert.equal(await page.$(badge + " .katex"), null, "no typesetting in the unopened summary");
+			await click(badge + " summary");
+			await page.waitForSelector(badge + " .katex", { visible: true, timeout: 5000 });
+			await click(badge + " summary");
+			await switchTo(chat.id);
+			await verifyReading("After switching");
+			assert.equal(fs.readFileSync(otherFile, "utf8"), otherBefore);
+			assert.equal(fs.readFileSync(file, "utf8"), before);
+			assert.deepEqual(writes, []);
+			await shot("07-return");
+			// A burst of sidebar selections must resolve to the final session.
+			await page.evaluate(ids => {
+				for (const id of ids) document.querySelector('button[data-session-id="' + id + '"]').click();
+			}, [other.id, chat.id, other.id]);
+			await page.waitForSelector(badge, { timeout: 6000 });
+			await delay(250);
+			assert.equal(new URL(page.url()).pathname, "/chat/" + other.id);
+			assert.equal(await page.evaluate(() => document.querySelectorAll("[data-session-surface]").length), 1);
+			await switchTo(chat.id);
+			await verifyReading("After rapid switching");
+			// Restore the bottom for the existing return-stack test.
+			await page.evaluate(() => {
+				const main = document.querySelector('[role=log]').firstElementChild;
+				main.scrollTop = main.scrollHeight;
+			});
+			await delay(750);
+		} else {
+			await verifyReading("After Electron restart");
+			await shot("08-restart");
+		}
 		await click(dir);
 		await page.waitForSelector('aside[aria-label="学习目录"] details');
 		if (round === 0) {
@@ -140,6 +217,10 @@ for (let round = 0; round < 2; round++) {
 			await page.keyboard.sendCharacter("9.1 两条基本原理");
 			await button("保存");
 			await until(() => JSON.parse(fs.readFileSync(file,"utf8")).learningOutline.rows[0].title === "9.1 两条基本原理");
+			await click(dir);
+			await page.waitForSelector(history);
+			await readMiddle();
+			await verifyReading("Before Electron restart");
 			console.log("Edit persisted, restarting");
 		} else {
 			const saved = fs.readFileSync(file,"utf8");
@@ -162,6 +243,12 @@ for (let round = 0; round < 2; round++) {
 			assert.equal(fs.readFileSync(file,"utf8"),saved);
 			assert.deepEqual(writes, []);
 			console.log("No navigation writes");
+			// Enter via an explicit source link while another reading point is saved.
+			await page.goto(new URL("/chat/" + other.id, page.url()).href, {waitUntil:"domcontentloaded"});
+			await page.goto(new URL("/chat/" + chat.id + "#message-interval", page.url()).href, {waitUntil:"domcontentloaded"});
+			await land("interval");
+			await page.waitForSelector('[data-reading-key="interval-t0"] .lh-prose', {timeout: 4000});
+			await page.goto(new URL("/chat/" + chat.id, page.url()).href, {waitUntil:"domcontentloaded"});
 			await page.reload({waitUntil:"domcontentloaded"});
 			await page.waitForSelector(dir);
 			await delay(1500);

@@ -4,9 +4,15 @@ const path = require("node:path");
 const { trustedSender } = require("./chatgpt-ipc.cjs");
 const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
 const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel-layout-codec.cjs");
+const { READING_KEY, readPositions, writePositions } = require("./reading-position-codec.cjs");
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const codecs = new Map([
+	[READING_KEY, raw => {
+		const positions = readPositions(raw);
+		if (!positions) throw new Error("Invalid reading positions.");
+		return writePositions(positions);
+	}],
 	[RIGHT_PANEL_LAYOUT_KEY, raw => {
 		const views = typeof raw === "string" && readViews(raw);
 		if (!views) throw new Error("Invalid UI preference value.");
@@ -43,8 +49,10 @@ function readProfile(file, io) {
 	} finally { io.closeSync(fd); }
 }
 
-function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
-	const file = path.join(profile, "ui-preferences.json");
+function desktopUIPreferences(profile, { io = fs, uuid, reading = false } = {}) {
+	// Older builds reject unknown preference keys. Keep their file compatible
+	// and isolate a damaged reading cache from the panel settings.
+	const file = path.join(profile, reading ? "reading-positions.json" : "ui-preferences.json");
 	// Missing is an empty store. A corrupt, future or unreadable file blocks
 	// all writes for this process, even if the learner changes their layout.
 	let values;
@@ -83,10 +91,13 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 
 function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin, profile }) {
 	const store = desktopUIPreferences(profile);
+	const reading = desktopUIPreferences(profile, { reading: true });
+	const forKey = key => key === READING_KEY ? reading : store;
 	// Prime the profile before the first window can run any renderer JS. The
 	// one synchronous read per document below serves memory only; even its
 	// first explicit open must be able to commit without awaiting hydration.
 	store.prime();
+	reading.prime();
 	const requireTrusted = event => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, origin, BrowserWindow)) {
 			throw new Error("Untrusted desktop request.");
@@ -95,7 +106,7 @@ function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, orig
 	ipcMain.on("lh:ui-preferences:read", (event, key) => {
 		try {
 			requireTrusted(event);
-			event.returnValue = { ok: true, value: store.read(key) };
+			event.returnValue = { ok: true, value: forKey(key).read(key) };
 		} catch (error) {
 			event.returnValue = { ok: false, error: error.message };
 		}
@@ -104,7 +115,7 @@ function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, orig
 		requireTrusted(event);
 		// Committed changes only. Finish the bounded atomic write before ack
 		// instead of queuing asynchronous disk work for an app quit hook.
-		store.write(key, raw);
+		forKey(key).write(key, raw);
 	});
 }
 

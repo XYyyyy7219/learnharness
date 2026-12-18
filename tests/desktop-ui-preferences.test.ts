@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { rightPanelLayouts } from "../components/right-panel-layout";
+import { readingPositions } from "../components/reading-position";
+import { READING_KEY } from "../electron/reading-position-codec.cjs";
 import type { DesktopUIPreferences } from "../components/ui-preferences";
 import { RIGHT_PANEL_LAYOUT_KEY as key } from "../electron/right-panel-layout-codec.cjs";
 
@@ -179,4 +181,21 @@ test("atomic commit flushes before rename, dedupes the same value and never unli
 	assert.equal(store.read(key), raw);
 	assert.equal(desktopUIPreferences(profile).read(key), raw);
 	assert.deepEqual(fs.readdirSync(profile).sort(), [".learnharness-collision.tmp", fileName]);
+});
+
+test("reading positions survive a different Electron port without changing the panel profile", async t => {
+	const { profile, file } = scratch(t);
+	const first = start(profile, "http://127.0.0.1:41421");
+	first.write(first.event, key, raw);
+	const baseline = fs.readFileSync(file, "utf8");
+	const memory = readingPositions(first.document);
+	memory.save("a", { key: "m-t0", offset: -640 });
+	memory.save("b", { key: "user:m", offset: 13 });
+	await tick();
+	const second = start(profile, "http://127.0.0.1:41422");
+	assert.deepEqual(readingPositions(second.document).get("a"), { key: "m-t0", offset: -640 });
+	assert.deepEqual(readingPositions(second.document).get("b"), { key: "user:m", offset: 13 });
+	assert.throws(() => second.write(second.event, READING_KEY, "broken"));
+	assert.equal(fs.readFileSync(file, "utf8"), baseline);
+	assert.throws(() => second.read(first.event, READING_KEY), /Untrusted/);
 });

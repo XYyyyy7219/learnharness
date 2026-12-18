@@ -39,6 +39,8 @@ const texts = content => typeof content === "string" ? content : (content ?? [])
 let expected;
 let step = "";
 let turnSequence = 0;
+let continueSwitch;
+const switching = new Promise(resolve => { continueSwitch = resolve; });
 function reply(body, choice, res) {
 	const chunk = (delta, finish_reason) => JSON.stringify({
 		id: "chatcmpl-capture", object: "chat.completion.chunk", created: 1, model: body.model,
@@ -124,6 +126,10 @@ const mock = http.createServer(async (req, res) => {
 			return reply(body, { tool: "probe_done", args: { assessment: {
 				strands: [{ strand: "匀加速运动", assessment: "尚未检验" }], summary: "已预习，直接讲速度推导",
 			} } }, res);
+		}
+		if (role === "teacher" && step === "switch") {
+			await switching;
+			return reply(body, { text: "切换课堂后的唯一答复" }, res);
 		}
 		if (role === "teacher") return reply(body, teacherReply(body.messages), res);
 		reply(body, { text: practiceReplies[step] ?? "已收到。" }, res);
@@ -236,6 +242,34 @@ try {
 		}
 		const practice = await create("practice", "空白档案练习验收");
 		await send(practice, "practice", "竖直上抛小球，初速度 v，求最高点。", "practice");
+		if (edition === "0.9.2") {
+			// Hold one real UI submission at the local mock. Switching away and
+			// back must reattach without submitting, stopping or duplicating it.
+			step = "switch";
+			await page.goto(new URL("/chat/" + teach, page.url()).href, { waitUntil: "domcontentloaded" });
+			const open = async id => {
+				const row = 'button[data-session-id="' + id + '"]';
+				await page.waitForSelector(row, { visible: true, timeout: 10000 });
+				await page.click(row);
+				await page.waitForFunction(id => location.pathname.endsWith("/" + id), {timeout: 10000}, id);
+			};
+			const editor = '[data-attachment-composer] [data-file-path-input]';
+			await page.waitForSelector(editor, { visible: true });
+			await page.click(editor);
+			await page.keyboard.sendCharacter("切换期间请继续推导。");
+			await page.click('[data-attachment-composer] button[aria-label="发送"]');
+			await until(() => captured.some(entry => entry.step === "switch"), "opening local mock turn", 10000);
+			await open(practice);
+			await open(teach);
+			assert.equal((await checked("/api/chats/" + teach)).result.turnInFlight, true);
+			continueSwitch();
+			await page.waitForFunction(() => document.querySelector("[data-session-find-root]")?.textContent.includes("切换课堂后的唯一答复"), {timeout: 12000});
+			await until(async () => !(await checked("/api/chats/" + teach)).result.turnInFlight, "settling reattached turn");
+			assert.equal(captured.filter(entry => entry.step === "switch").length, 1);
+			const final = (await checked("/api/chats/" + teach)).result;
+			assert.equal(final.messages.filter(m => m.role === "assistant" && m.content.some(p => p.text === "切换课堂后的唯一答复")).length, 1);
+			console.log("Reattached one in-flight teaching turn after visiting practice");
+		}
 		if (personalByDefault) {
 			for (const [key, text] of [
 				["assessment", "继续进入小节测评，请分开记录 A、B、C。"],
@@ -271,6 +305,7 @@ try {
 	const [code] = await Promise.race([exit, sleep(12_000, [], { ref: false })]);
 	assert.equal(code, 0);
 } finally {
+	continueSwitch();
 	browser?.disconnect();
 	if (child.exitCode === null) child.kill();
 	mock.closeAllConnections();
