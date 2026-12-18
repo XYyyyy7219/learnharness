@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { connect } from "puppeteer-core";
 
 const [exeArg, outputArg, edition, upgradeArg] = process.argv.slice(2);
-assert.ok(exeArg && outputArg && ["0.8.0", "0.8.1", "0.8.2", "0.9.1", "0.9.2"].includes(edition));
+assert.ok(exeArg && outputArg && ["0.8.0", "0.8.1", "0.8.2", "0.9.1", "0.9.2", "0.9.3"].includes(edition));
 const personalByDefault = edition !== "0.8.0";
 const exe = path.resolve(exeArg);
 const output = path.resolve(outputArg);
@@ -234,7 +234,7 @@ try {
 		const lesson = await send(teach, "teach", "我已预习，请直接讲恒力模型的速度推导，先讲第一阶段。", "teacher", record =>
 			record.messages.some(m => m.role === "toolResult" && m.toolName === (personalByDefault ? "lesson_position" : "plan_init") && m.details?.ok !== false));
 		assert.ok(lesson.messages.some(m => m.role === "toolResult" && m.toolName === "probe_done" && m.details?.ok === true));
-		if (["0.9.1", "0.9.2"].includes(edition)) {
+		if (["0.9.1", "0.9.2", "0.9.3"].includes(edition)) {
 			const first = lesson.learningOutline.rows[0];
 			assert.equal(first.title, "速度");
 			assert.equal(first.links[0].nodeId, "velocity");
@@ -242,7 +242,7 @@ try {
 		}
 		const practice = await create("practice", "空白档案练习验收");
 		await send(practice, "practice", "竖直上抛小球，初速度 v，求最高点。", "practice");
-		if (edition === "0.9.2") {
+		if (["0.9.2", "0.9.3"].includes(edition)) {
 			// Hold one real UI submission at the local mock. Switching away and
 			// back must reattach without submitting, stopping or duplicating it.
 			step = "switch";
@@ -292,7 +292,7 @@ try {
 			}
 			assert.ok(!fs.existsSync(path.join(data, "prompts")), "fresh profile must not need generated overrides");
 		}
-		if (!personalByDefault || ["0.9.1", "0.9.2"].includes(edition)) {
+		if (!personalByDefault || ["0.9.1", "0.9.2", "0.9.3"].includes(edition)) {
 			await checked("/api/settings/prompts/prober/10-probe-doctrine.md", "PUT", { text: legacy });
 			await checked("/api/settings/agent", "PUT", { prompts: { "prober/10-probe-doctrine.md": true } });
 			await checked("/api/settings/general", "PUT", { autoUpdate: false });
