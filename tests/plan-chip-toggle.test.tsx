@@ -3,6 +3,8 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Chat } from "../components/chat.tsx";
+import { NavigationProvider, NavigationToolbar, DirectoryPanel } from "../components/learning-directory.tsx";
+import { useChartFont } from "../components/session-overlay.tsx";
 import type { PlanTree } from "../src/core/contracts.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { planBlocksFor } from "../src/core/plan-blocks.ts";
@@ -53,6 +55,58 @@ function createPlanMessages(): LhMessage[] {
 	];
 	return [...turn, ...planBlocksFor([], turn, TREE, turn)];
 }
+
+test("PDF viewport height does not trigger chart font reads, but a reading font change does", async () => {
+	let reads = 0;
+	function Chart() {
+		const holder = React.useRef<HTMLDivElement>(null);
+		useChartFont(holder);
+		return <div ref={holder} data-chart-holder="" />;
+	}
+	const fixture = await mountPluginChrome({ activate() {} }, <Chart />, {
+		prepareDom() {
+			const original = globalThis.getComputedStyle;
+			globalThis.getComputedStyle = (el, pseudo) => {
+				if (el.hasAttribute("data-chart-holder")) reads++;
+				return original(el, pseudo);
+			};
+			return () => { globalThis.getComputedStyle = original; };
+		},
+	});
+	try {
+		const root = fixture.document.documentElement;
+		const before = reads;
+		assert.ok(before > 0);
+		await act(async () => { root.setAttribute("style", "--viewer-container-height:804px"); });
+		assert.equal(reads, before);
+		await act(async () => { root.setAttribute("style", "--viewer-container-height:804px;--font-prose:Georgia"); });
+		assert.ok(reads > before);
+	} finally { await fixture.close(); }
+});
+
+test("opening and closing the directory does not render the transcript again", async () => {
+	let renders = 0;
+	function Transcript() {
+		renders++;
+		return <div data-transcript="" />;
+	}
+	const fixture = await mountPluginChrome({ activate() {} },
+		<NavigationProvider chatId="example" canonical={[]} messages={[]} scroll={{ current: null }} control={{ current: null }}>
+			<NavigationToolbar />
+			<DirectoryPanel />
+			<Transcript />
+		</NavigationProvider>, { pathname: "/chat/example" });
+	try {
+		const chip = document.querySelector<HTMLButtonElement>('[data-testid="outline-chip"]')!;
+		const before = renders;
+		assert.ok(before > 0);
+		for (const open of [true, false, true, false]) {
+			await fixture.click(chip);
+			assert.equal(!!document.querySelector('aside[aria-label="学习目录"]'), open);
+			assert.equal(renders, before);
+		}
+	} finally { await fixture.close(); }
+});
 
 test("clicking the Plan chip toggles the plan popup and aria-expanded state", async () => {
 	const messages = createPlanMessages();

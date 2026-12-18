@@ -40,7 +40,6 @@ import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
@@ -74,12 +73,12 @@ import {
 	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
-import { LearningDirectory, useLearningNavigation } from "./learning-directory";
-import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
+import { NavigationProvider, NavigationToolbar, DirectoryPanel, PlanPanel, type NavigationHandle } from "./learning-directory";
+import { PlanBlock } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -508,7 +507,7 @@ export function Chat({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: sideThreadOpenRef.current && isInteractionScopeEligible(rightPanelRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? sessionFindScopeRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null, controller),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
-				planOpen: planOpenRef.current,
+				planOpen: navigationRef.current?.planOpen ?? false,
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
 				problem: activeProblemRef.current !== null,
@@ -519,7 +518,7 @@ export function Chat({
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
-			else if (target === "plan") setPlanOpen(false);
+			else if (target === "plan") navigationRef.current?.closePlan();
 			// setup closes itself; null = nothing to do — both claimed.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
@@ -1341,7 +1340,7 @@ export function Chat({
 
 	// The live plan popup (wave 4): opened by any transcript plan block, the
 	// top-bar plan chip, and the dock band's marginalia.
-	const [planOpen, setPlanOpen] = useState(false);
+	const navigationRef = useRef<NavigationHandle>(null);
 	// Real plan presence — gates the marginalia's clickable flank. A JSX
 	// element is always truthy; gating on the node alone mounted a phantom
 	// (invisible, clickable) button in the bottom-right whenever a question
@@ -1370,14 +1369,8 @@ export function Chat({
 	// document level by the overlay itself); the window chain must stay out.
 	const figureFocusRef = useRef(figureFocus);
 	figureFocusRef.current = figureFocus;
-	const planOpenRef = useRef(planOpen);
-	planOpenRef.current = planOpen;
 	const setupOpenRef = useRef(setupOpen);
 	setupOpenRef.current = setupOpen;
-	// The session's live plan (drives the top-bar chip; the marginalia
-	// derives its own from the same transcript).
-	const planTree = useMemo(() => latestTree(messages), [messages]);
-	const navigation = useLearningNavigation(chatId, kind === "teach" ? canonicalMessages : undefined, initialOutline, scrollContextRef, () => setPlanOpen(false));
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1815,7 +1808,7 @@ export function Chat({
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
 				case "data-plan-block":
 					// A frozen snapshot — rendered as carried, never re-derived.
-					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => { navigation.selectArchive(part.id ? navigation.index.markers.get(part.id) : undefined); setPlanOpen(true); }} />);
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => navigationRef.current?.openPlan(part.id)} />);
 				case "tool-quiz":
 				case "tool-probe":
 				case "tool-ask_user_question":
@@ -1862,6 +1855,8 @@ export function Chat({
 				openSetup: () => setSetupOpen(true),
 			}}
 		>
+		<NavigationProvider key={chatId} control={navigationRef} chatId={chatId} messages={messages}
+			canonical={kind === "teach" ? canonicalMessages : undefined} initial={initialOutline} scroll={scrollContextRef}>
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
@@ -1962,30 +1957,7 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
-					{kind === "teach" && navigation.toolbar}
-					{planTree && (
-						<Hint label={planOpen ? "关闭计划" : "打开完整计划"} side="bottom">
-							<button
-								type="button"
-								data-testid="plan-chip"
-								aria-expanded={planOpen}
-								onClick={(e) => {
-									blurAfterPointerClick(e);
-									navigation.selectArchive(undefined);
-									setPlanOpen((open) => !open);
-								}}
-								className={cn(
-									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
-									planOpen
-										? "border-border bg-accent text-foreground"
-										: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-								)}
-							>
-								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								计划
-							</button>
-						</Hint>
-					)}
+					<NavigationToolbar />
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
@@ -2014,7 +1986,7 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
-				{navigation.open && <LearningDirectory navigation={navigation} />}
+				<DirectoryPanel />
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2255,7 +2227,7 @@ export function Chat({
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={() => setPlanOpen(true)}
+					onOpenPlan={() => navigationRef.current?.openPlan()}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
@@ -2369,7 +2341,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup key={navigation.plan?.id} plans={navigation.index.plans} onSelectPlan={navigation.selectArchive} messages={messages} onClose={() => setPlanOpen(false)} activePlan={navigation.plan} nodeLink={navigation.nodeLink} onFollowNode={navigation.follow} />}
+				<PlanPanel />
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2414,6 +2386,7 @@ export function Chat({
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
+		</NavigationProvider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
 		    deep-link. Save keeps the draft in the composer — it never sends

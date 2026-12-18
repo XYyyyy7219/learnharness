@@ -11,6 +11,7 @@ import {
 	edgePathD,
 	HEAD_H,
 	HEAD_W,
+	MAX_LINE_EM,
 	NODE_W_MIN,
 	STROKE_W,
 	type LabelMeasure,
@@ -105,14 +106,7 @@ const HANGUL = /\p{Script=Hangul}/u;
  *  breaker never splits words or hyphenates (CSS on the element), so this
  *  is the browser's word-level line breaking, every script's rules
  *  included. */
-function browserLines(box: HTMLDivElement, title: string, maxWidth: number): string[] {
-	box.style.maxWidth = `${maxWidth}px`;
-	// Korean separates words with spaces, but browsers break Hangul between
-	// any two syllables by default; keep-all keeps its words whole. Chinese
-	// and Japanese have no spaces and break between characters by their own
-	// rules, so they keep the default.
-	box.style.wordBreak = HANGUL.test(title) ? "keep-all" : "normal";
-	box.textContent = title;
+function browserLines(box: HTMLDivElement, title: string): string[] {
 	const text = box.firstChild;
 	if (!text) return [""];
 	const range = document.createRange();
@@ -135,33 +129,42 @@ function browserLines(box: HTMLDivElement, title: string, maxWidth: number): str
 	return kept.length > 0 ? kept : [""];
 }
 
-/** The real-font measure: the breaker answers line breaks, the SVG
- *  measurer answers widths (PROBE_TYPE on both). Answers are cached per
- *  measure — a new measure is made whenever the font may have changed. */
-function probeMeasure(el: SVGTextElement, box: HTMLDivElement): LabelMeasure {
-	const widths = new Map<string, number>();
+/** Write all titles, then read their line breaks. Do the same for SVG widths.
+ * Interleaving writes and reads here otherwise forces a layout of the session
+ * for each individual line, even when opening an unchanged plan. */
+function probeMeasure(el: SVGTextElement, box: HTMLDivElement, nodes: readonly LayoutNode[]): LabelMeasure {
+	const fontSize = parseFloat(getComputedStyle(el).fontSize);
+	const limit = MAX_LINE_EM * fontSize;
+	const blocks = new Map<string, HTMLDivElement>();
+	for (const { title } of nodes) {
+		if (blocks.has(title)) continue;
+		const block = document.createElement("div");
+		block.style.maxWidth = limit + "px";
+		// Keep Hangul words whole. CJK scripts without spaces use normal breaks.
+		block.style.wordBreak = HANGUL.test(title) ? "keep-all" : "normal";
+		block.textContent = title;
+		blocks.set(title, block);
+	}
+	box.replaceChildren(...blocks.values());
 	const breaks = new Map<string, string[]>();
-	return {
-		fontSize: parseFloat(getComputedStyle(el).fontSize),
-		width(text) {
-			let w = widths.get(text);
-			if (w === undefined) {
-				el.textContent = text;
-				w = el.getComputedTextLength();
-				widths.set(text, w);
-			}
-			return w;
-		},
-		lines(title, maxWidth) {
-			const key = `${maxWidth}\n${title}`;
-			let lines = breaks.get(key);
-			if (lines === undefined) {
-				lines = browserLines(box, title, maxWidth);
-				breaks.set(key, lines);
-			}
-			return lines;
-		},
-	};
+	const spans = new Map<string, SVGTSpanElement>();
+	for (const [title, block] of blocks) {
+		const lines = browserLines(block, title);
+		breaks.set(title, lines);
+		for (const line of lines) {
+			if (spans.has(line)) continue;
+			const span = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+			span.setAttribute("x", "0");
+			span.textContent = line;
+			spans.set(line, span);
+		}
+	}
+	box.replaceChildren();
+	el.replaceChildren(...spans.values());
+	const widths = new Map<string, number>();
+	for (const [line, span] of spans) widths.set(line, span.getComputedTextLength());
+	el.replaceChildren();
+	return { fontSize, width: line => widths.get(line)!, lines: title => breaks.get(title)! };
 }
 
 /** Stable empties for "no plan yet" (the layout keys on identity). */
@@ -210,19 +213,27 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		const el = measurer.current;
 		const box = breaker.current;
 		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
-		const measure = () => {
-			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+		let lastFont: string | undefined;
+		const measure = (force = false) => {
+			const sample = watch.getComputedTextLength();
+			if (!sample) { lastFont = undefined; return; }
+			const style = getComputedStyle(el);
+			const key = [style.fontFamily, style.fontWeight, style.fontSize, style.letterSpacing, sample].join("|");
+			if (!force && lastFont === key) return;
+			lastFont = key;
+			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box, nodes)) });
 		};
 		measure();
-		const remeasure = () => flushSync(measure);
-		const frame = requestAnimationFrame(remeasure);
+		const remeasure = () => flushSync(() => measure(true));
+		const frame = requestAnimationFrame(() => flushSync(() => measure()));
 		// A loaded subset may affect only glyphs absent from SENTINEL_TEXT.
 		// Do not gate these notifications on the sentinel's dimensions.
 		const fonts = document.fonts;
 		fonts?.addEventListener("loadingdone", remeasure);
 		let active = true;
-		void fonts?.ready.then(() => { if (active) remeasure(); });
+		if (fonts?.status === "loading") void fonts.ready.then(() => {
+			if (active) flushSync(() => measure());
+		});
 		let observer: ResizeObserver | undefined;
 		if (typeof ResizeObserver !== "undefined") {
 			let seen = watch.getBBox();

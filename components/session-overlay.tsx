@@ -97,7 +97,21 @@ export function useChartFont(targetRef?: RefObject<Element | null>): { fontFamil
 		};
 		void document.fonts?.ready.then(onFontsLoaded);
 		document.fonts?.addEventListener?.("loadingdone", onFontsLoaded);
-		const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(() => refresh(false)) : null;
+		// PDF.js writes --viewer-container-height on <html> during a resize.
+		// Reading the computed style of every offscreen chart in response to
+		// that write forces content-visibility rows back into layout. Inspect
+		// only inline font inputs and classes before touching a chart.
+		const root = document.documentElement;
+		const fontKey = () => [root.className, root.style.fontFamily,
+			root.style.getPropertyValue("--font-prose"), root.style.getPropertyValue("--font-sans3"),
+			root.style.getPropertyValue("--font-jetbrains")].join("\n");
+		let key = fontKey();
+		const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(() => {
+			const next = fontKey();
+			if (key === next) return;
+			key = next;
+			refresh(false);
+		}) : null;
 		observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
 		return () => {
 			cancelled = true;

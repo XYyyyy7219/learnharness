@@ -36,6 +36,18 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 	const root = createRoot(rootEl as unknown as Element);
 	let measures = 0;
 	let paintWidth = 6;
+	let widthReads = 0;
+	const create = dom.document.createElementNS.bind(dom.document);
+	Object.defineProperty(dom.document, "createElementNS", { value: (ns: string, name: string) => {
+		const el = create(ns, name);
+		if (name === "tspan") Object.defineProperty(el, "getComputedTextLength", { value: () => {
+			// No width reads until all labels are in the same SVG layout.
+			assert.equal(el.parentElement?.childElementCount, plan.nodes.length);
+			widthReads++;
+			return (el.textContent?.length ?? 0) * paintWidth;
+		} });
+		return el;
+	} });
 	let visible = false;
 	function Harness({ data }: { data: typeof plan }) {
 		const { layout, probe } = usePlanLayout(data);
@@ -87,6 +99,7 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 		await flushFrames();
 		assert.ok(measures > initial);
 		const width = Number(rootEl.firstElementChild!.getAttribute("data-width"));
+		assert.equal(widthReads, 4, "one measurement per label per geometry, no redundant startup pass");
 		const beforeFont = measures;
 		paintWidth = 8;
 		await act(async () => { fonts.dispatchEvent(new Event("loadingdone")); });

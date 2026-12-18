@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { BookOpenText, ChevronRight, Undo2, X } from "lucide-react";
+import { createContext, useContext, useImperativeHandle, type ReactNode, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { BookOpenText, ChevronRight, Undo2, WaypointsIcon, X } from "lucide-react";
 import { accumulateOutline, indexLearning, messageAnchorId, planTargets, resolvePassage, validOutline,
 	type LearningOutline, type OutlineEdit, type OutlineRow, type LhMessage, type Passage } from "@/src/core";
 import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
+
+import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { cn } from "@/lib/utils";
+import { Hint } from "./ui/hint";
+import { latestTree, PlanPopup, type PopupMessage } from "./plan-block";
 
 type Stop = { key: string; offset: number };
 const chip = "lh-no-drag inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-accent";
@@ -30,7 +35,7 @@ function capture(main: HTMLElement): Stop | undefined {
 	if (target?.dataset.readingKey) return { key: target.dataset.readingKey, offset: target.getBoundingClientRect().top - top };
 }
 
-export function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | undefined, initial: LearningOutline | undefined,
+function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | undefined, initial: LearningOutline | undefined,
 	scroll: RefObject<SessionScrollContext | null>, closePlan: () => void) {
 	const index = useMemo(() => indexLearning(messages ?? []), [messages]);
 	const [saved, setSaved] = useState(initial);
@@ -147,7 +152,92 @@ export function useLearningNavigation(chatId: string, messages: readonly LhMessa
 		damaged: saved !== undefined && !validOutline(saved) };
 }
 
-export function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof useLearningNavigation> }) {
+export interface NavigationHandle {
+	planOpen: boolean;
+	openPlan(markerId?: string): void;
+	closePlan(): void;
+}
+
+interface NavigationState {
+	navigation: ReturnType<typeof useLearningNavigation>;
+	messages: readonly PopupMessage[];
+	teaching: boolean;
+	hasPlan: boolean;
+	planOpen: boolean;
+	setPlanOpen: React.Dispatch<React.SetStateAction<boolean>>;
+}
+const NavigationContext = createContext<NavigationState | null>(null);
+
+// Own interaction state below Chat. Only these three consumers redraw on a
+// toggle. The transcript, questions and plugin hosts retain their elements.
+export function NavigationProvider({ chatId, control, messages, canonical, initial, scroll, children }: {
+	chatId: string;
+	control: RefObject<NavigationHandle | null>;
+	messages: readonly PopupMessage[];
+	canonical?: readonly LhMessage[];
+	initial?: LearningOutline;
+	scroll: RefObject<SessionScrollContext | null>;
+	children: ReactNode;
+}) {
+	const [planOpen, setPlanOpen] = useState(false);
+	const hasPlan = useMemo(() => !!latestTree(messages), [messages]);
+	const closePlan = () => setPlanOpen(false);
+	const navigation = useLearningNavigation(chatId, canonical, initial, scroll, closePlan);
+	useImperativeHandle(control, () => ({
+		planOpen, closePlan,
+		openPlan(markerId) {
+			navigation.selectArchive(markerId ? navigation.index.markers.get(markerId) : undefined);
+			setPlanOpen(true);
+		},
+	}));
+	return <NavigationContext.Provider value={{ navigation, messages, teaching: !!canonical, hasPlan, planOpen, setPlanOpen }}>
+		{children}
+	</NavigationContext.Provider>;
+}
+
+export function NavigationToolbar() {
+	const { navigation, teaching, hasPlan, planOpen, setPlanOpen } = useContext(NavigationContext)!;
+	return <>
+		{teaching && navigation.toolbar}
+		{hasPlan && (
+			<Hint label={planOpen ? "关闭计划" : "打开完整计划"} side="bottom">
+				<button
+					type="button"
+					data-testid="plan-chip"
+					aria-expanded={planOpen}
+					onClick={(e) => {
+						blurAfterPointerClick(e);
+						navigation.selectArchive(undefined);
+						setPlanOpen((open) => !open);
+					}}
+					className={cn(
+						"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+						planOpen
+							? "border-border bg-accent text-foreground"
+							: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+					)}
+				>
+					<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+					计划
+				</button>
+			</Hint>
+		)}
+	</>;
+}
+
+export function DirectoryPanel() {
+	const { navigation } = useContext(NavigationContext)!;
+	return navigation.open ? <LearningDirectory navigation={navigation} /> : null;
+}
+
+export function PlanPanel() {
+	const { navigation, planOpen, messages, setPlanOpen } = useContext(NavigationContext)!;
+	return planOpen ? <PlanPopup key={navigation.plan?.id} plans={navigation.index.plans}
+		onSelectPlan={navigation.selectArchive} messages={messages} onClose={() => setPlanOpen(false)}
+		activePlan={navigation.plan} nodeLink={navigation.nodeLink} onFollowNode={navigation.follow} /> : null;
+}
+
+function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof useLearningNavigation> }) {
 	const [editing, setEditing] = useState<OutlineRow | "new">();
 	const [manage, setManage] = useState(false);
 	const chapters = new Map<string, OutlineRow[]>();
