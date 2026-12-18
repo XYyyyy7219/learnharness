@@ -23,7 +23,7 @@ test("single gallery, fourteen families cover all twenty-eight public UI methods
     for (const method of ["mountModelPicker", "mountThinkingPicker", "mountKnowledgePicker", "mountComposer", "mountDictation", "mountStandardComposer", "mountButton", "mountBadge", "mountSettingsRows", "mountToggle", "mountSelect", "mountSlider", "mountSegmentedControl", "mountCheckbox", "mountInput", "mountTextarea", "mountDisclosure", "mountOptionList", "mountAnsweredOptions", "mountConfidencePicker", "mountConfidenceReadout", "mountMarkdown", "mountTree", "mountWorkerResult"]) assert.ok(f.records.some(entry => entry.method === method), method);
     assert.deepEqual(f.calls, []);
     assert.equal(f.records.filter(entry => entry.method === "openSurface").length, 0, "Gallery surfaces open only after an explicit click");
-    assert.equal(f.find("open-surface").props.label, "Open surface");
+    assert.equal(f.find("open-surface").props.label, "打开面板");
     assert.deepEqual(f.state("surfaces"), { target: "current page", opens: 0, closed: 0, lastCallback: "none" });
     assert.equal(f.panelOpens.length, 0, "Registered panels open only on explicit gallery interaction");
     f.find("open-panel").props.onClick();
@@ -164,10 +164,10 @@ test("buttons family also demonstrates neutral and colored generic badges using 
   const f = mounted();
   try {
     for (const [id, props] of [
-      ["neutral", { text: "Neutral" }],
-      ["green", { text: "Tests passed", color: "#22c55e" }],
-      ["red", { text: "Tests failed", color: "#ef4444" }],
-      ["amber", { text: "With hints", color: "#f59e0b" }],
+      ["neutral", { text: "中性" }],
+      ["green", { text: "测试通过", color: "#22c55e" }],
+      ["red", { text: "测试失败", color: "#ef4444" }],
+      ["amber", { text: "有提示", color: "#f59e0b" }],
     ] as const) {
       const badge = f.find(`badge-${id}`, "mountBadge");
       assert.deepEqual(badge.props, props);
