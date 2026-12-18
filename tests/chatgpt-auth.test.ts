@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -391,21 +392,56 @@ test("catalog reads publish status without requesting another catalog read", asy
 	} finally { f.service.close(); }
 });
 
+async function assertPrivateAccess(target: string, mode: number) {
+	if (process.platform !== "win32") {
+		assert.equal((await fs.stat(target)).mode & 0o777, mode);
+		return;
+	}
+	// Windows inherits the user profile's DACL. stat().mode does not report it.
+	// Inspect both the new file and its replacement. Only the current account,
+	// Local System and local Administrators should have allow entries.
+	const script = `
+		$ErrorActionPreference = 'Stop'
+		$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+		$p = $env:LH_ACL_TEST_PATH
+		$acl = if ([IO.Directory]::Exists($p)) { [IO.Directory]::GetAccessControl($p) } else { [IO.File]::GetAccessControl($p) }
+		$me
+		foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+			if ($rule.AccessControlType -eq "Allow") { $rule.IdentityReference.Value }
+		}
+	`;
+	const result = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+		env: { ...process.env, LH_ACL_TEST_PATH: target }, windowsHide: true, encoding: "utf8",
+	});
+	const [user, ...allowed] = result.trim().split(/\s+/);
+	assert.ok(user && allowed.includes(user), "current user has access");
+	assert.ok(allowed.every(sid => [user, "S-1-5-18", "S-1-5-32-544"].includes(sid)), "no unrelated accounts have access");
+}
+
 test("private JSON file round-trips global state; creation and atomic replacement are owner-only", async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-chatgpt-storage-"));
 	const file = path.join(dir, "private", "chatgpt-credentials.json");
 	try {
+		// Model a private Windows user profile. Shared %TEMP% may grant extra
+		// accounts access. Windows ignores the POSIX mode passed to fs.open.
+		if (process.platform === "win32") {
+			const sid = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+				"[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
+			{ windowsHide: true, encoding: "utf8" }).trim();
+			execFileSync("icacls.exe", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`,
+				"*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], { windowsHide: true });
+		}
 		const store = fileStore(file);
 		assert.equal(await store.read(), null);
 		const data = { ...initial(), allowBackgroundUse: false };
 		await store.write(data);
 		assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), data, "ordinary JSON, not an encrypted envelope");
 		assert.deepEqual(await store.read(), data);
-		assert.equal((await fs.stat(path.dirname(file))).mode & 0o777, 0o700);
-		assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+		await assertPrivateAccess(path.dirname(file), 0o700);
+		await assertPrivateAccess(file, 0o600);
 		await fs.chmod(file, 0o644);
 		await store.write({ ...data, allowBackgroundUse: true });
-		assert.equal((await fs.stat(file)).mode & 0o777, 0o600, "replacement never inherits a permissive old mode");
+		await assertPrivateAccess(file, 0o600);
 		assert.equal((await store.read()).allowBackgroundUse, true);
 		assert.deepEqual(await fs.readdir(path.dirname(file)), ["chatgpt-credentials.json"]);
 	} finally { await fs.rm(dir, { recursive: true, force: true }); }

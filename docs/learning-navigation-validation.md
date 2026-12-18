@@ -1,5 +1,7 @@
 # Learning Navigation V1.0 验收记录
 
+> 本文保留 0.9.1 预览期记录。正式版重新验证的结果见 [0.9.2 发布说明](release-0.9.2.md)。
+
 2026-12-18 · Windows x64 · 个人版 0.9.1 隔离预览构建。技术方案和兼容性见 [调查与设计](learning-navigation-v1.md)。
 
 ## 测试结论
