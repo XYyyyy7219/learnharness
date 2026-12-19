@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "lucide-react";
 import { kbdEventForAction, stepSessionMatch } from "@/src/core";
 import {
-	sameSessionRange, sessionFindRanges, sessionRangeIdentity, type SessionRangeIdentity,
+	sameSessionRange, sessionMatches, sessionRangeIdentity, type SessionRangeIdentity, type SessionMatch,
 } from "@/components/session-find-dom";
 import { scrollSessionTarget, type SessionScrollContext } from "@/components/session-navigation";
+import { prepareHistory } from "./session-find-history";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./plugin-input-focus";
 import { rightPanelOrigin } from "./right-panel-state";
@@ -35,15 +37,16 @@ export function clearSessionFindHighlights(): void {
 	CSS.highlights?.delete(SESSION_FIND_ACTIVE_HIGHLIGHT);
 }
 
-function publishHighlights(ranges: readonly Range[], index: number): void {
+function publishHighlights(ranges: readonly SessionMatch[], index: number): void {
 	if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
 	// Avoid a huge argument spread when a short query matches many times.
 	const all = new Highlight();
-	for (const range of ranges) all.add(range);
+	for (const range of ranges) if (!("row" in range)) all.add(range);
 	CSS.highlights.set(SESSION_FIND_HIGHLIGHT, all);
 	const active = new Highlight();
 	active.priority = 1;
-	if (ranges[index]) active.add(ranges[index]!);
+	const current = ranges[index];
+	if (current && !("row" in current)) active.add(current);
 	CSS.highlights.set(SESSION_FIND_ACTIVE_HIGHLIGHT, active);
 }
 
@@ -57,20 +60,19 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
  * keeps the query/reading position; changing sessions resets all local state.
  * The bar lives outside scopeRef, so it never finds its own query or count. */
-export function SessionFind({ scopeRef, scrollContextRef, revealHistory }: {
-	revealHistory?: () => void;
+export function SessionFind({ scopeRef, scrollContextRef }: {
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
-	const [preparing, prepare] = useTransition();
 	const [query, setQuery] = useState("");
-	const [result, setResult] = useState({ index: -1, count: 0 });
+	const [result, setResult] = useState({ query: "", index: -1, count: 0 });
+	const preparing = query !== result.query;
 	useEffect(injectFindStyles, []);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const previousFocus = useRef<HTMLElement | null>(null);
-	const rangesRef = useRef<Range[]>([]);
+	const move = useRef<((direction: 1 | -1) => void) | null>(null);
 	const indexRef = useRef(-1);
 	const identityRef = useRef<SessionRangeIdentity | null>(null);
 	const lastQueryRef = useRef<string | null>(null);
@@ -84,7 +86,6 @@ export function SessionFind({ scopeRef, scrollContextRef, revealHistory }: {
 	useEffect(() => {
 		const onFind = () => {
 			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
-			if (!open && revealHistory) prepare(revealHistory);
 			if (!open) previousFocus.current = document.activeElement as HTMLElement | null;
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
@@ -92,7 +93,7 @@ export function SessionFind({ scopeRef, scrollContextRef, revealHistory }: {
 		};
 		window.addEventListener(kbdEventForAction("find"), onFind);
 		return () => window.removeEventListener(kbdEventForAction("find"), onFind);
-	}, [open, controller, scopeRef, revealHistory]);
+	}, [open, controller, scopeRef]);
 
 	useEffect(() => {
 		if (!open || !isInteractionScopeEligible(scopeRef.current, controller)) return;
@@ -110,54 +111,86 @@ export function SessionFind({ scopeRef, scrollContextRef, revealHistory }: {
 	}, [open, close, controller, scopeRef]);
 
 	useEffect(() => {
-		if (!open || preparing || !scopeRef.current) return;
+		if (!open || !scopeRef.current) return;
 		const scope = scopeRef.current;
 		let frame: number | null = null;
-		const refresh = (selectFirst: boolean) => {
-			const ranges = sessionFindRanges(scope, query);
-			let index = selectFirst ? 0 : ranges.findIndex((range) => sameSessionRange(range, identityRef.current));
+		let settle = 0;
+		let first = lastQueryRef.current !== query;
+		let prepared = !query;
+		let retry: number | null = null;
+		const refresh = (direction?: 1 | -1) => {
+			if (!prepared) return;
+			let ranges = sessionMatches(scope, query);
+			let index = retry ?? (first ? 0 : ranges.findIndex((range) => !("row" in range) && sameSessionRange(range, identityRef.current)));
 			if (index < 0) index = Math.max(0, Math.min(indexRef.current, ranges.length - 1));
+			if (direction !== undefined && !first) index = stepSessionMatch(index, ranges.length, direction);
+			const jump = first || direction !== undefined || retry !== null;
+			retry = null;
+			first = false;
+			lastQueryRef.current = query;
+			// Only the requested result needs live markup. An estimated hit
+			// must survive the real displayed-text matcher before we move.
+			const candidate = ranges[index];
+			if (jump && candidate && "row" in candidate) {
+				const { row, ordinal } = candidate;
+				flushSync(() => row.dispatchEvent(new Event("lh:reveal-passage")));
+				ranges = sessionMatches(scope, query);
+				const exact = ranges.filter(hit => !("row" in hit) && row.contains(hit.startContainer))[ordinal];
+				if (exact) index = ranges.indexOf(exact);
+				else if (ranges.length && !row.hasAttribute("aria-busy")) {
+					// A formatting token disappeared on render. Continue on the
+					// next frame instead of jumping to a different unverified row.
+					retry = (Math.min(index, ranges.length) + (direction === -1 ? -1 : 0) + ranges.length) % ranges.length;
+					schedule();
+					return;
+				}
+			}
 			if (!ranges.length) index = -1;
-			rangesRef.current = ranges;
+			const current = ranges[index];
 			indexRef.current = index;
-			identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
-			setResult((old) => old.index === index && old.count === ranges.length ? old : { index, count: ranges.length });
+			identityRef.current = current && !("row" in current) ? sessionRangeIdentity(current) : null;
+			setResult((old) => old.query === query && old.index === index && old.count === ranges.length ? old : { query, index, count: ranges.length });
 			publishHighlights(ranges, index);
-			if (selectFirst && ranges[index]) scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current);
+			if (jump && current && !("row" in current)) {
+				const align = () => {
+					if (scope.contains(current.startContainer)) scrollSessionTarget(current, scope, scrollContextRef.current);
+				};
+				align();
+				window.clearTimeout(settle);
+				settle = window.setTimeout(align, 180);
+			}
 		};
-		// New queries start at the session's first match. Reopening the retained
-		// query or receiving streamed content only refreshes; neither yanks scroll.
-		refresh(lastQueryRef.current !== query);
-		lastQueryRef.current = query;
+		move.current = refresh;
 		const schedule = () => {
-			if (frame !== null) return;
-			frame = window.requestAnimationFrame(() => { frame = null; refresh(false); });
+			if (!prepared || frame !== null) return;
+			frame = window.requestAnimationFrame(() => { frame = null; refresh(); });
 		};
+		const cancel = query ? prepareHistory(scope, query, () => { prepared = true; schedule(); }) : undefined;
+		if (!query) schedule();
+		const interrupt = () => window.clearTimeout(settle);
+		scope.addEventListener("wheel", interrupt, { passive: true });
+		scope.addEventListener("pointerdown", interrupt);
 		const observer = new MutationObserver(schedule);
 		observer.observe(scope, { subtree: true, childList: true, characterData: true, attributes: true,
 			attributeFilter: ["hidden", "style", "class", "data-state", "aria-expanded"] });
 		window.addEventListener("resize", schedule);
 		return () => {
+			cancel?.();
+			interrupt();
+			scope.removeEventListener("wheel", interrupt);
+			scope.removeEventListener("pointerdown", interrupt);
+			move.current = null;
 			observer.disconnect();
 			window.removeEventListener("resize", schedule);
 			if (frame !== null) window.cancelAnimationFrame(frame);
 			clearSessionFindHighlights();
 		};
-	}, [open, preparing, query, scopeRef, scrollContextRef]);
+	}, [open, query, scopeRef, scrollContextRef]);
 
 	// Also clear on a session switch when Find was already closed.
 	useEffect(() => clearSessionFindHighlights, []);
 
-	const step = (direction: 1 | -1) => {
-		const ranges = rangesRef.current;
-		if (preparing) return;
-		const index = stepSessionMatch(indexRef.current, ranges.length, direction);
-		indexRef.current = index;
-		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
-		setResult({ index, count: ranges.length });
-		publishHighlights(ranges, index);
-		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current);
-	};
+	const step = (direction: 1 | -1) => move.current?.(direction);
 
 	if (!open) return null;
 	const buttonClass = "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
@@ -193,14 +226,14 @@ export function SessionFind({ scopeRef, scrollContextRef, revealHistory }: {
 				className="lh-input min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
 			/>
 			<output aria-live="polite" data-testid="session-find-count" className="shrink-0 text-xs tabular-nums text-muted-foreground">
-				{preparing ? "正在载入历史…" : query ? `${result.index + 1}/${result.count}` : ""}
+				{!query ? "" : preparing ? "正在查找…" : `${result.index + 1}/${result.count}`}
 			</output>
 			<button type="button" aria-label="上一处匹配" title="上一处匹配（Shift+Enter）" className={buttonClass}
-				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(-1)}>
+				disabled={preparing || !result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(-1)}>
 				<ChevronUpIcon className="size-4" aria-hidden />
 			</button>
 			<button type="button" aria-label="下一处匹配" title="下一处匹配（Enter）" className={buttonClass}
-				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(1)}>
+				disabled={preparing || !result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(1)}>
 				<ChevronDownIcon className="size-4" aria-hidden />
 			</button>
 			<button type="button" aria-label="关闭查找" title="关闭查找（Esc）" className={buttonClass} onClick={close}>

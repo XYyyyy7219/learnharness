@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import { findSessionTextMatches, stepSessionMatch } from "../src/core/session-find.ts";
-import { sessionFindRanges, sessionRangeIdentity, sameSessionRange } from "../components/session-find-dom.ts";
+import { sessionFindRanges, sessionMatches, sessionRangeIdentity, sameSessionRange } from "../components/session-find-dom.ts";
+import { historyMatcher, pendingText, prepareHistory } from "../components/session-find-history.ts";
 import { clearSessionFindHighlights, injectFindStyles, sessionFindHasForegroundLayer } from "../components/session-find.tsx";
 
 const dom = parseHTML("<html><head><style></style></head><body></body></html>");
@@ -52,6 +53,48 @@ describe("stepSessionMatch — wraparound navigation", () => {
 		assert.equal(stepSessionMatch(0, 3, -1), 2);
 		assert.equal(stepSessionMatch(1, 3, -1), 0);
 		assert.equal(stepSessionMatch(-1, 0, 1), -1);
+	});
+});
+
+describe("long-session Find", () => {
+	it("interleaves unmounted hits and live ranges, scoped to visible session roots", () => {
+		document.body.innerHTML = `<div data-session-find-root>
+			<div>needle</div><div id="cold" aria-busy="true"></div><div>last needle</div>
+			<div hidden><div id="hidden" aria-busy="true"></div></div></div><div id="other" aria-busy="true"></div>`;
+		const cold = document.getElementById("cold")!;
+		for (const id of ["cold", "hidden", "other"]) {
+			pendingText.set(document.getElementById(id)!, { text: "nee**dle** and NEEDLE", learner: false });
+		}
+		const results = sessionMatches(document.body, "needle");
+		assert.equal(results.length, 4);
+		assert.deepEqual(results.slice(1, 3), [{ row: cold, ordinal: 0 }, { row: cold, ordinal: 1 }]);
+		assert.equal(sessionFindRanges(document.body, "needle").length, 2);
+		cold.removeAttribute("aria-busy");
+		cold.innerHTML = "<p>nee<strong>dle</strong> and NEEDLE</p>";
+		assert.equal(sessionMatches(document.body, "needle").length, 4);
+		assert.equal(sessionMatches(document.body, "needle").some(hit => "row" in hit), false);
+	});
+	it("matches through emphasis, ignores link URLs and separates paragraphs", () => {
+		const source = { text: "明确**参考系**，再看[坐标](https://hidden.test)\n\n变换", learner: false };
+		assert.equal(historyMatcher("明确参考系")(source), 1);
+		assert.equal(historyMatcher("hidden")(source), 0);
+		assert.equal(historyMatcher("坐标变换")(source), 0);
+		assert.equal(historyMatcher("明确参考系")({ text: "明确**参考系**", learner: false }), 1);
+		assert.equal(historyMatcher("a.b")({ text: "A.b aab", learner: true }), 1);
+		assert.equal(historyMatcher("")(source), 0);
+	});
+	it("indexes visible math instead of its commands and leaves learner input literal", () => {
+		const row = { text: "$\\alpha$ 和 $E=mc^2$", learner: false };
+		assert.equal(historyMatcher("α")(row), 1);
+		assert.equal(historyMatcher("alpha")(row), 0);
+		assert.equal(historyMatcher("alpha")({ text: row.text, learner: true }), 1);
+	});
+	it("cancels outstanding search preparation when a query is replaced or closed", async () => {
+		let obsolete = false;
+		const cancel = prepareHistory(document.body, "old", () => { obsolete = true; });
+		cancel();
+		await new Promise<void>(resolve => prepareHistory(document.body, "new", resolve));
+		assert.equal(obsolete, false);
 	});
 });
 

@@ -29,8 +29,8 @@ import {
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { ReadingPositionTracker } from "./reading-position";
-import { TranscriptPassage, transcriptWindow } from "./transcript-window";
-import { Message, MessageContent } from "@/components/ai-elements/message";
+import { HistoryRow, TranscriptPassage, transcriptWindow } from "./transcript-window";
+import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -114,7 +114,7 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
-import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+import { historicalProse, isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -151,6 +151,13 @@ import { toggleAllDisclosures } from "@/components/disclosure-store";
  * Full (unset) is exactly the full-bleed column above.
  */
 const COLUMN = "lh-transcript-column mx-auto w-full px-6";
+const learnerBand = "my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs";
+function LearnerText({ text }: { text: string }) {
+	return <>
+		<div className="font-medium uppercase tracking-wide text-muted-foreground">你</div>
+		<div className="lh-prose whitespace-pre-wrap text-foreground"><PathText text={text} /></div>
+	</>;
+}
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 // The DOCK container's fixed width (46rem, questionCardGeometry at the
 // root font size — with its horizontal chrome, px-4 + the shell's 1px
@@ -1987,7 +1994,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind revealHistory={transcriptView.revealAll} scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
 				<DirectoryPanel />
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
@@ -2002,7 +2009,28 @@ export function Chat({
 								/>
 							)}
 
-							{messages.map((m, mi) =>
+							{messages.map((m, mi) => {
+								const prose = messages.length >= 128 && mi < newestTurnFrom - 4
+									? historicalProse(m, activeMarkdownPartId) : undefined;
+								if (prose && m.role === "assistant" && !sideEntries.get(m.id)?.has(0) && (mi === 0 || phases[mi] === phases[mi - 1])) {
+									return <HistoryRow key={m.id} view={transcriptView} {...prose}
+										anchor={messageAnchorId(m.id)} sourceId={m.id}>
+										{() => <>
+											<MessageContent className="w-full">
+												<MessageResponse plugins={transcriptView.plugins} streaming={false}>{prose.text}</MessageResponse>
+											</MessageContent>
+											{renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+										</>}
+									</HistoryRow>;
+								}
+								if (prose && m.role === "user") {
+									return <HistoryRow key={m.id} view={transcriptView} {...prose}>
+										{() => <div className={learnerBand}>
+											<LearnerText text={prose.text} />
+										</div>}
+									</HistoryRow>;
+								}
+								return (
 								m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
@@ -2108,15 +2136,12 @@ export function Chat({
 										    inset (the band is the authorship mark against the agent's
 										    transparent prose). The "You" label stays — one register
 										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+										className={learnerBand}
 									>
 												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
 												    sits INSIDE the rail, same mono-xs register and same 1ch
 												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">你</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
-												</div>
+												<LearnerText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
@@ -2128,7 +2153,8 @@ export function Chat({
 									</Message>
 									)}
 								</Fragment>
-							))}
+								));
+							})}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the

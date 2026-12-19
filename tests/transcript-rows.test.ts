@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSubagentSteer, newestLearnerTurnFrom } from "../components/transcript-rows.ts";
+import { historicalProse, isSubagentSteer, newestLearnerTurnFrom } from "../components/transcript-rows.ts";
 import { newGraphContextMessage, newUserMessage, type LhMarkerMessage } from "../src/core/native-messages.ts";
 import { projectView, type LhViewMessage } from "../src/core/view.ts";
 
 const learner = newUserMessage("Explain this step.");
 const answer: LhViewMessage = { id: "answer", role: "assistant", parts: [{ type: "text", text: "Here is the next step." }] };
 const context = newGraphContextMessage([], []);
+
+test("history rows preserve native keys and do not virtualize live or interactive content", () => {
+	const plain: LhViewMessage = { id: "a", role: "assistant", parts: [
+		{ type: "step-start", sourceMessageId: "a" }, { type: "text", id: "a-t0", text: "答案" },
+	] };
+	assert.deepEqual(historicalProse(plain), { readingKey: "a-t0", text: "答案" });
+	assert.equal(historicalProse(plain, "a-t0"), undefined);
+	assert.equal(historicalProse({ ...plain, id: "different" }), undefined);
+	assert.equal(historicalProse({ ...plain, parts: [...plain.parts, { type: "text", text: "more" }] }), undefined);
+	assert.equal(historicalProse({ ...plain, parts: [plain.parts[0]!, { ...plain.parts[1]!, text: "~~~pdf-reader-cite" }] }), undefined);
+	const [user, image] = projectView([learner, newUserMessage("image", [{ type: "image", mimeType: "image/png", data: "AA==" }])]);
+	assert.equal(historicalProse(user!)?.readingKey, "user:" + learner.id);
+	assert.equal(historicalProse(image!), undefined);
+});
 
 for (const customType of ["subagent-steer", "subagent-abort"] as const) {
 	test(`projected ${customType} does not end the newest learner turn`, () => {

@@ -1,4 +1,5 @@
 import { findSessionTextMatches } from "@/src/core";
+import { historyMatcher, pendingText } from "./session-find-history";
 
 /** Only marked session surfaces enter Find. Offscreen scroller content counts;
  * hidden/unmounted sections do not. Never walk embedded documents or drafts.
@@ -38,8 +39,10 @@ function displayedRoot(root: Element): boolean {
 /** Preserve a source-point map while collapsing ordinary HTML whitespace.
  * This lets a phrase span inline markup, without concatenating separate cards
  * or paragraphs. Preformatted code/user text keeps its literal whitespace. */
-function displayRuns(root: Element): DisplayRun[] {
-	const runs: DisplayRun[] = [];
+export type SessionMatch = Range | { row: Element; ordinal: number };
+
+function displayRuns(root: Element, count?: ReturnType<typeof historyMatcher>) {
+	const runs: (DisplayRun | { row: Element; count: number })[] = [];
 	let text = "";
 	let characters: DisplayCharacter[] = [];
 	const flush = () => {
@@ -67,6 +70,13 @@ function displayRuns(root: Element): DisplayRun[] {
 		}
 	};
 	const visit = (element: Element) => {
+		const pending = count && pendingText.get(element);
+		if (pending && element.hasAttribute("aria-busy")) {
+			flush();
+			const total = count(pending);
+			if (total && !hidden(element, styleOf(element))) runs.push({ row: element, count: total });
+			return;
+		}
 		const style = styleOf(element);
 		if (hidden(element, style)) return;
 		if (element.tagName === "BR") { flush(); return; }
@@ -117,16 +127,25 @@ class StaticRangeLike {
 }
 
 export function sessionFindRanges(scope: HTMLElement, query: string): Range[] {
+	return sessionMatches(scope, query, false) as Range[];
+}
+
+export function sessionMatches(scope: HTMLElement, query: string, includeHistory = true): SessionMatch[] {
 	if (!query) return [];
+	const count = includeHistory ? historyMatcher(query) : undefined;
 	const roots = [
 		...(scope.matches("[data-session-find-root]") ? [scope] : []),
 		...scope.querySelectorAll<HTMLElement>("[data-session-find-root]"),
 	];
-	const ranges: Range[] = [];
+	const ranges: SessionMatch[] = [];
 	for (const root of roots) {
 		// A nested marker must not double-count its text.
 		if (roots.some((other) => other !== root && other.contains(root)) || !displayedRoot(root)) continue;
-		for (const run of displayRuns(root)) {
+		for (const run of displayRuns(root, count)) {
+			if ("row" in run) {
+				for (let ordinal = 0; ordinal < run.count; ordinal++) ranges.push({ row: run.row, ordinal });
+				continue;
+			}
 			for (const match of findSessionTextMatches(run.text, query)) {
 				const start = run.characters[match.start]!.start;
 				const end = run.characters[match.end - 1]!.end;
