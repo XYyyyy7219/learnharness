@@ -1,6 +1,8 @@
-import { type LearningOutline, type LearningIndex, type OutlineRow } from "./learning-navigation.ts";
+import { resolvePassage, type LearningOutline, type LearningIndex, type OutlineRow } from "./learning-navigation.ts";
+import { sameTextbookPage, textbookPage, textbookPages, type TextbookPage } from "./textbook-pages.ts";
 
 export type OutlineEdit =
+	| { type: "attach-page" | "detach-page"; id: string; linkId: string; page: TextbookPage; partId: string; signature: string }
 	| { type: "move"; id: string; by: -1 | 1 }
 	| { type: "merge"; id: string; into: string }
 	| { type: "save"; id?: string; chapter: string; title: string; linkId?: string; partId?: string; signature?: string; planId?: string; nodeId?: string };
@@ -10,7 +12,22 @@ export function editOutline(outline: LearningOutline, index: LearningIndex, edit
 	const rows = outline.rows.slice();
 	const i = rows.findIndex(r => r.id === edit.id);
 	const row = rows[i];
-	if (edit.type === "move") {
+	if (edit.type === "attach-page" || edit.type === "detach-page") {
+		const link = row?.links.find(item => item.id === edit.linkId);
+		const page = textbookPage(edit.page);
+		if (!row || !link || !page || edit.partId !== link.target.partId || edit.signature !== link.target.signature) return;
+		const passage = resolvePassage(index, link.target);
+		const pages = textbookPages(link, passage?.text);
+		const found = pages.findIndex(item => sameTextbookPage(item, page));
+		if (edit.type === "attach-page") {
+			if (!passage || found >= 0) return;
+			pages.push(page);
+		} else {
+			if (found < 0) return;
+			pages.splice(found, 1);
+		}
+		rows[i] = { ...row, links: row.links.map(item => item === link ? { ...item, pages } : item) };
+	} else if (edit.type === "move") {
 		if (!row || ![1, -1].includes(edit.by)) return;
 		const siblings = rows.filter(r => r.chapter === row.chapter);
 		const other = siblings[siblings.indexOf(row) + edit.by];

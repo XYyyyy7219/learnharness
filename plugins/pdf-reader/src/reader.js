@@ -1,4 +1,4 @@
-import { citationLabel, exactQuoteRange, MAX_QUOTE } from "./citations.js";
+import { citationLabel, exactQuoteRange, MAX_QUOTE, parseCitation } from "./citations.js";
 import { createRangeTransport, identifyFile, readFirstChunk } from "./file-source.js";
 import { mountRegions } from "./regions.js";
 
@@ -115,6 +115,22 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     catch { notice.textContent = "无法访问剪贴板。可通过「引用所选文字」使用当前页标识。"; }
   });
   copyFormat.disabled = true;
+  // Only the open teaching session can subscribe to the visible page.
+  // No file object, path or page text crosses the panel boundary.
+  const listeners = new Set();
+  let visiblePage;
+  const source = {
+    session,
+    getSnapshot: () => visiblePage,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const lessons = button(excerptBar, "本页讲解", () => {
+    if (!visiblePage) return;
+    if (reader.dispatchEvent(new CustomEvent("lh:pdf-lessons", { bubbles: true, cancelable: true, detail: source })))
+      notice.textContent = "当前会话暂时无法打开学习目录。";
+  });
+  lessons.hidden = !recent?.teaching;
+  lessons.title = "查看这页对应的讲解，或从学习目录关联";
   const editor = add(reader, "form", "", "pdf-reader-excerpt");
   editor.hidden = true;
   const excerptLabel = add(editor, "p");
@@ -141,6 +157,14 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   cancelExcerpt.hidden = true;
   const notice = add(reader, "div", "选择要阅读的 PDF。", "pdf-reader-notice");
   notice.setAttribute("role", "status");
+  const cancelJump = button(reader, "取消待定位", () => {
+    if (pendingCitation) citationResolved(pendingCitation);
+    pendingCitation = undefined;
+    cancelJump.hidden = true;
+    notice.textContent = documentReady ? "" : "选择要阅读的 PDF。";
+  });
+  cancelJump.hidden = true;
+  cancelJump.style.alignSelf = "flex-start";
   const body = add(reader, "div", "", "pdf-reader-body");
   const outline = add(body, "nav", "", "pdf-reader-outline");
   outline.hidden = true;
@@ -320,6 +344,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   function applyCitation(citation) {
     CSS.highlights?.delete(highlightKey);
     pendingCitation = undefined;
+    cancelJump.hidden = true;
     citationResolved(citation);
     if (citation.page > pdfDocument.numPages) {
       notice.textContent = "引用的物理页码超出这份 PDF 的页数。";
@@ -331,17 +356,26 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     highlight(citation.page);
   }
 
+  function promptForFile(citation, mismatch = false) {
+    notice.textContent = (mismatch ? "文件标识不匹配。" : "") + "请打开对应的原始 PDF。" +
+      (citation.name ? " " + citation.name : "") + " · " + citationLabel(citation);
+    cancelJump.hidden = false;
+  }
+
   function jump(citation) {
     pendingCitation = citation;
     const match = tabs.find(tab => tab.key === citation.file);
-    if (!match) {
-      notice.textContent = "请选择引用对应的原始 PDF。" + (citation.name ? " " + citation.name : "") +
-        " · " + citationLabel(citation);
-      return;
-    }
+    if (!match) return promptForFile(citation);
     if (activeTab === match && documentReady) applyCitation(citation);
-    else void openFile(match);
+    else if (activeTab !== match || !documentLifetime) void openFile(match);
   }
+  reader.addEventListener("lh:pdf-jump", event => {
+    if (event.target !== reader || event.detail?.session !== session || !recent?.teaching) return;
+    const citation = parseCitation(event.detail.source);
+    if (!citation) return;
+    event.preventDefault();
+    jump(citation);
+  }, { signal: viewerLifetime.signal });
   let documentReady = false;
   let dirty = false;
   let disposed = false;
@@ -354,6 +388,13 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     copyFormat.disabled = !documentReady;
     [page, zoomOut, zoomIn, zoomModes, outlineButton, searchButton, layout, printed].forEach(el => { el.disabled = !documentReady; });
     const label = documentReady && printedPage(current);
+    lessons.disabled = !documentReady;
+    if (recent?.teaching && (documentReady
+      ? visiblePage?.file !== fileId || visiblePage?.page !== current || visiblePage?.printed !== (label || undefined)
+      : visiblePage !== undefined)) {
+      visiblePage = documentReady ? Object.freeze(currentCitation(current)) : undefined;
+      for (const notify of listeners) notify();
+    }
     printed.textContent = label ? "书页 " + label : "书页";
     mappingLabel.textContent = "PDF " + current + " 对应印刷页";
     previous.disabled = !documentReady || current <= 1;
@@ -589,9 +630,10 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
           updateControls();
           regions.showList();
         }).catch(() => {});
-        notice.textContent = pendingCitation && pendingCitation.file !== key ? "此文件和待跳转引用的文件标识不一致。" : "";
+        notice.textContent = "";
         updateControls();
         if (pendingCitation?.file === key) applyCitation(pendingCitation);
+        else if (pendingCitation) promptForFile(pendingCitation, true);
         dirty = true;
         save();
       };
@@ -653,6 +695,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     release();
     resize.disconnect();
     viewerLifetime.abort();
+    listeners.clear();
     signal.removeEventListener("abort", dispose);
     tabs.length = 0;
     activeTab = pendingCitation = undefined;

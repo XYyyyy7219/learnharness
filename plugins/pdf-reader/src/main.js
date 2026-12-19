@@ -106,6 +106,7 @@ export function activate(ctx) {
           } : null, citation => {
             if (queuedCitation?.route === route && queuedCitation.citation === citation) queuedCitation = undefined;
           }, {
+            teaching: context.kind === "teaching",
             last: recentFiles.get(session),
             remember(tab) {
               recentFiles.delete(session);

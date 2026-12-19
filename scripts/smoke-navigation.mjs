@@ -68,7 +68,8 @@ const until = async fn => {
 	for (let i = 0; i < 160; i++) { try { const r = await fn(); if (r) return r; } catch {} await delay(250); }
 	throw Error("Timeout: " + fn);
 };
-for (let round = 0; round < 2; round++) {
+const textbook = process.env.LH_TEXTBOOK_TEST === "1";
+for (let round = 0; round < (textbook ? 3 : 2); round++) {
 	const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], { cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
 	const exit = once(child, "exit");
 	let browser, page;
@@ -119,6 +120,11 @@ for (let round = 0; round < 2; round++) {
 		const dir = '[data-testid="outline-chip"]', map = '[data-testid="plan-chip"]', node = '[data-testid="plan-node-intro"]';
 		await page.waitForSelector(dir);
 		await delay(1800);
+		if (round === 2) {
+			const { verifyLinks } = await import("./smoke-textbook-links.mjs");
+			await verifyLinks({ page, out, file, writes, land, shot, click, button, dir, restart: true });
+			continue;
+		}
 		const history = '[data-reading-key="practice76-t0"]';
 		const switchTo = async id => {
 			await click('button[data-session-id="' + id + '"]');
@@ -290,6 +296,10 @@ for (let round = 0; round < 2; round++) {
 			await button("展开工具栏");
 			await delay(450);
 			assert.deepEqual(await state(), expanded);
+			if (textbook) {
+				const { verifyLinks } = await import("./smoke-textbook-links.mjs");
+				await verifyLinks({ page, out, file, writes, land, shot, click, button, dir, restart: false });
+			}
 		}
 	} catch (err) {
 		if (page) await page.screenshot({ path: path.join(out, "failure.png") }).catch(()=>{});

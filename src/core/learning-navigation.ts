@@ -1,4 +1,5 @@
 import type { PlanTree } from "./contracts/plan.ts";
+import type { TextbookPage } from "./textbook-pages.ts";
 import { confirmedLessonPositions } from "./contracts/plan.ts";
 import { sendToUserText, type LhMessage } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation } from "./plugin-questions.ts";
@@ -12,6 +13,7 @@ export interface LessonLink {
 	planId?: string;
 	nodeId?: string;
 	target: Passage;
+	pages?: TextbookPage[];
 }
 export interface OutlineRow {
 	id: string;

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import { textbookPages, textbookPage, sameTextbookPage } from "../src/core/textbook-pages.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-outline-"));
 process.env.LH_DATA_DIR = scratch;
@@ -119,6 +120,72 @@ test("practice storage is unchanged", () => {
 	const chat = chatStore.createChat("独立解题", "practice");
 	chatStore.saveMessages(chat.id, ninth);
 	assert.equal(chatStore.getChat(chat.id)!.learningOutline, undefined);
+});
+
+const book = { file: "a".repeat(64), name: "力学.pdf", page: 401 };
+const fence = (data: unknown) => "\n```pdf-reader-cite\n" + JSON.stringify(data) + "\n```\n";
+
+test("only explicit citations in the resolved passage can suggest textbook pages", () => {
+	const link = indexLearning(ninth).rows[0]!.links[0]!;
+	const source = "第401页" + fence({ ...book, printed: "392", quote: "正文" }) + fence(book) + fence({ ...book, file: "b".repeat(64) });
+	const pages = textbookPages(link, source);
+	assert.deepEqual(pages, [book, { ...book, file: "b".repeat(64) }]);
+	assert.equal(sameTextbookPage(pages[0]!, pages[1]!), false);
+	assert.equal(sameTextbookPage(book, { ...book, name: "新名字.pdf" }), true);
+	assert.deepEqual(textbookPages({ ...link, pages: [] }, source), []);
+	for (const bad of [null, {}, { ...book, page: -1 }, { ...book, page: 1.1 }, { ...book, file: "月" }, { ...book, name: "D:/bad.pdf" }]) {
+		assert.equal(textbookPage(bad), undefined);
+		assert.deepEqual(textbookPages(link, fence(bad)), []);
+	}
+	for (const sample of ["PDF 401", JSON.stringify(book), "````markdown" + fence(book) + "````", fence(book).slice(0, -4), fence({ ...book, quote: 4 })])
+		assert.deepEqual(textbookPages(link, sample), []);
+});
+
+test("one page may link to multiple explanations, survives regrouping, isolates repeated plan nodes and other sessions", async () => {
+	const { updateLearningOutline: update } = await import("../src/store/chats.ts");
+	const chat = chatStore.createChat("关联教材");
+	const other = chatStore.createChat("对照");
+	for (const id of [chat.id, other.id]) chatStore.saveMessages(id, ninth);
+	const before = chatStore.getChat(chat.id)!;
+	const [a, b] = before.learningOutline!.rows;
+	const attach = (row: typeof a) => {
+		const link = row!.links[0]!;
+		return { type: "attach-page" as const, id: row!.id, linkId: link.id, page: book, partId: link.target.partId, signature: link.target.signature };
+	};
+	const first = attach(a), second = attach(b);
+	assert.equal(update(chat.id, 0, { ...first, page: { ...book, page: 0 } }), undefined);
+	assert.equal(update(chat.id, 0, { ...first, signature: "changed" }), undefined);
+	assert.ok(update(chat.id, 0, first));
+	assert.equal(update(chat.id, 1, first), undefined);
+	assert.equal(update(chat.id, 0, second), undefined);
+	assert.ok(update(chat.id, 1, second));
+	assert.ok(update(chat.id, 2, { ...first, page: { ...book, page: 402 } }));
+	const merged = update(chat.id, 3, { type: "merge", id: b!.id, into: a!.id })!;
+	assert.deepEqual(chatStore.getChat(chat.id), { ...before, learningOutline: merged });
+	chatStore.saveMessages(chat.id, [...ninth, ...tenth]);
+	const [old, next] = chatStore.getChat(chat.id)!.learningOutline!.rows;
+	assert.deepEqual(old!.links.map(l => l.pages?.map(p => p.page)), [[401, 402], [401]]);
+	assert.equal(next!.links[0]!.pages, undefined);
+	assert.equal(chatStore.getChat(other.id)!.learningOutline!.rows[0]!.links[0]!.pages, undefined);
+	const detached = update(chat.id, 4, { ...first, type: "detach-page" })!;
+	assert.deepEqual(detached.rows[0]!.links.map(l => l.pages?.map(p => p.page)), [[402], [401]]);
+	chatStore.saveMessages(chat.id, ninth.filter(m => m.id !== "original"));
+	assert.equal(update(chat.id, 5, first), undefined);
+});
+
+test("removing an inferred citation remains explicit after reindex and never edits messages", async () => {
+	const { updateLearningOutline } = await import("../src/store/chats.ts");
+	const chat = chatStore.createChat("引用修正");
+	const messages = [...plan(9), ...position("at", "a"), assistant("explain", text("参考原文" + fence(book)))];
+	chatStore.saveMessages(chat.id, messages);
+	const row = chatStore.getChat(chat.id)!.learningOutline!.rows[0]!;
+	const link = row.links[0]!;
+	assert.ok(updateLearningOutline(chat.id, 0, { type: "detach-page", id: row.id, linkId: link.id, page: book,
+		partId: link.target.partId, signature: link.target.signature }));
+	chatStore.saveMessages(chat.id, [...messages, ...tenth]);
+	const record = chatStore.getChat(chat.id)!;
+	assert.deepEqual(record.messages, [...messages, ...tenth]);
+	assert.deepEqual(record.learningOutline!.rows[0]!.links[0]!.pages, []);
 });
 
 test("distinct returns to one section keep both targets, including archived inline cards", () => {

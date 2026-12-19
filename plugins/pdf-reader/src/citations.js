@@ -8,7 +8,7 @@ export function parseCitation(text) {
     if (typeof file !== "string" || !identifier.test(file) || !Number.isSafeInteger(page) || page < 1) return null;
     if (printed !== undefined && (typeof printed !== "string" || printed.length > 80)) return null;
     if (quote !== undefined && (typeof quote !== "string" || quote.length > MAX_QUOTE)) return null;
-    if (name !== undefined && (typeof name !== "string" || name.length > 250)) return null;
+    if (name !== undefined && (typeof name !== "string" || name.length > 255)) return null;
     return { file, page, printed, quote, name };
   } catch {
     return null;

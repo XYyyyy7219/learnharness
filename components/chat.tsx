@@ -1795,6 +1795,11 @@ export function Chat({
 		if (captured) void captured.view; // Detach once at invocation, not after plugin awaits.
 		return captured;
 	};
+	const openTextbook = () => {
+		const plugin = pluginSnapshot.plugins.find(p => p.info.id === "pdf-reader" && p.info.enabled && p.phase === "active");
+		const reader = plugin?.actions.find(a => a.id === "open-reader");
+		return !!(reader && pluginManager?.tryRunAction("pdf-reader", reader, actionContext));
+	};
 
 	panelContextReader.current = captureActionContext;
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
@@ -1887,6 +1892,7 @@ export function Chat({
 			}}
 		>
 		<NavigationProvider key={chatId} control={navigationRef} chatId={chatId} messages={messages}
+			readerPanel={pluginSidePanelRef} openTextbook={openTextbook}
 			canonical={kind === "teach" ? canonicalMessages : undefined} initial={initialOutline} scroll={scrollContextRef}>
 		<SessionMermaidContext.Provider
 			value={{

@@ -73,6 +73,8 @@ async function verifySubmit(page, open, load, capture, action) {
 		await page.waitForSelector(field);
 		await page.type(field, "Explain this figure.");
 		await open();
+		assert.equal(await page.evaluate(() => Array.from(document.querySelectorAll(".pdf-reader button"))
+			.some(b => b.offsetWidth && b.textContent === "本页讲解")), false);
 		await load(scan, 1);
 		await capture(1, true);
 		await action("加入提问");
