@@ -1,5 +1,6 @@
 import { citationLabel, exactQuoteRange, MAX_QUOTE } from "./citations.js";
 import { createRangeTransport, identifyFile, readFirstChunk } from "./file-source.js";
+import { mountRegions } from "./regions.js";
 
 const assets = new URL("./", import.meta.url);
 let libraries;
@@ -29,7 +30,7 @@ function button(parent, name, action) {
   return el;
 }
 
-export function mountReader(root, session, ctx, signal, excerpt, citationResolved) {
+export function mountReader(root, session, ctx, signal, excerpt, citationResolved, recent) {
   const reader = add(root, "div", "", "pdf-reader");
   const bar = add(reader, "div", "", "pdf-reader-tools");
   const tabsBar = add(reader, "div", "", "pdf-reader-tabs");
@@ -41,14 +42,16 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   fileInput.hidden = true;
   const select = button(bar, "打开 PDF", () => fileInput.click());
   const filename = add(bar, "span", "", "pdf-reader-filename");
+  const closeSingle = button(bar, "×", () => { if (tabs.length === 1) closeTab(tabs[0]); });
+  closeSingle.hidden = true;
   const controls = add(bar, "div", "", "pdf-reader-controls");
-  const previous = button(controls, "上一页", () => goTo(viewer.currentPageNumber - 1));
+  const previous = button(controls, "上一页", () => viewer.previousPage());
   const page = add(controls, "input");
   page.type = "number";
   page.min = "1";
   page.setAttribute("aria-label", "页码");
   const total = add(controls, "span", "/ 0");
-  const next = button(controls, "下一页", () => goTo(viewer.currentPageNumber + 1));
+  const next = button(controls, "下一页", () => viewer.nextPage());
   const zoomOut = button(controls, "缩小", () => zoom(1 / 1.2));
   const zoomIn = button(controls, "放大", () => zoom(1.2));
   const zoomModes = add(controls, "select");
@@ -60,6 +63,35 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   }
   const outlineButton = button(controls, "目录", () => void showOutline());
   const searchButton = button(controls, "搜索", () => toggleSearch());
+  const layout = add(bar, "select");
+  layout.setAttribute("aria-label", "阅读布局");
+  for (const [value, name] of [["continuous", "连续"], ["single", "单页"], ["spread", "双页"]]) {
+    add(layout, "option", name).value = value;
+  }
+  const printed = button(bar, "书页", () => {
+    mapping.hidden = !mapping.hidden;
+    if (!mapping.hidden) {
+      numberOnPage.value = "";
+      numberOnPage.focus();
+    }
+  });
+  printed.title = "设置当前 PDF 页对应的教材印刷页码";
+  const mapping = add(reader, "form", "", "pdf-reader-tools");
+  mapping.hidden = true;
+  const mappingLabel = add(mapping, "span");
+  const numberOnPage = add(mapping, "input");
+  numberOnPage.type = "number";
+  numberOnPage.min = "1";
+  numberOnPage.max = "1000000";
+  numberOnPage.required = true;
+  numberOnPage.setAttribute("aria-label", "当前教材页码");
+  add(mapping, "button", "应用").type = "submit";
+  button(mapping, "重置", () => setOffset(undefined));
+  button(mapping, "取消", () => { mapping.hidden = true; });
+  mapping.addEventListener("submit", e => {
+    e.preventDefault();
+    if (documentReady && numberOnPage.checkValidity()) setOffset(Number(numberOnPage.value) - viewer.currentPageNumber);
+  });
   const searchBar = add(reader, "div", "", "pdf-reader-tools pdf-reader-search");
   searchBar.hidden = true;
   const search = add(searchBar, "input");
@@ -129,14 +161,90 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   let preview;
   const highlightKey = "pdf-reader-citation";
   let writes = Promise.resolve();
+  let modes, location, offset, labels, resizeFrame;
+  const regions = mountRegions({ reader, pages, body, controls: excerptBar, notice, ctx, session, signal: viewerLifetime.signal,
+    label: number => citationLabel(currentCitation(number)),
+    jump(number, rect) {
+      goTo(number);
+      const page = viewer.getPageView(number - 1);
+      if (!page) return;
+      const [x, y] = page.viewport.convertToPdfPoint(rect[0] * page.width, Math.max(0, rect[1] * page.height - 48));
+      restore(number, [x, y]);
+    },
+  });
+
+  function printedPage(number) {
+    if (offset !== undefined) return number + offset > 0 ? String(number + offset) : "";
+    return labels?.[number - 1]?.slice(0, 80) || "";
+  }
+  function setOffset(value) {
+    offset = value;
+    mapping.hidden = true;
+    regions.showList();
+    changed();
+    save();
+  }
+  function setLayout() {
+    viewer.spreadMode = layout.value === "spread" ? modes.SpreadMode.ODD : modes.SpreadMode.NONE;
+    viewer.scrollMode = layout.value === "single" ? modes.ScrollMode.PAGE : modes.ScrollMode.VERTICAL;
+  }
+  function restore(number, point) {
+    if (!documentReady) return;
+    if (point) viewer.scrollPageIntoView({ pageNumber: number, destArray: [null, { name: "XYZ" }, ...point, null],
+      ignoreDestinationZoom: true, allowNegativeOffset: true });
+    else viewer.currentPageNumber = number;
+    viewer.update();
+  }
+  layout.addEventListener("change", () => {
+    if (!documentReady) return;
+    const anchor = location;
+    const number = viewer.currentPageNumber;
+    setLayout();
+    restore(number, anchor?.pageNumber === number ? [anchor.left, anchor.top] : undefined);
+    changed();
+  });
+  const resize = new ResizeObserver(entries => {
+    if (!documentReady || !entries[0]?.contentRect.width) return;
+    const scale = viewer.currentScaleValue;
+    if (scale !== "page-width" && scale !== "page-fit") return;
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      if (documentReady && viewer.currentScaleValue === scale) viewer.currentScaleValue = scale;
+    });
+  });
+  resize.observe(scroller);
 
   function showPending(value) {
     queued.textContent = value ? "已准备摘录，使用会话输入框发送。" : "";
     cancelExcerpt.hidden = !value;
   }
 
+  function closeTab(tab) {
+    const index = tabs.indexOf(tab);
+    if (index < 0) return;
+    tabs.splice(index, 1);
+    if (tab === activeTab) {
+      const next = tabs[index] ?? tabs[index - 1];
+      if (next) void openFile(next);
+      else {
+        ++generation;
+        release();
+        recent?.remember(null);
+        activeTab = undefined;
+        filename.textContent = filename.title = "";
+        notice.textContent = "选择要阅读的 PDF。";
+      }
+    }
+    renderTabs();
+  }
+
   function renderTabs() {
     tabsBar.replaceChildren();
+    closeSingle.hidden = tabs.length !== 1;
+    if (tabs.length < 2) {
+      if (tabs.length) closeSingle.setAttribute("aria-label", "关闭 " + tabs[0].file.name);
+      return;
+    }
     for (const tab of tabs) {
       const group = add(tabsBar, "div", "", "pdf-reader-tab");
       const control = button(group, tab.file.name, () => {
@@ -144,28 +252,14 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
       });
       control.title = tab.file.name;
       control.setAttribute("aria-pressed", String(tab === activeTab));
-      const close = button(group, "×", () => {
-        const index = tabs.indexOf(tab);
-        tabs.splice(index, 1);
-        if (tab === activeTab) {
-          const next = tabs[index] ?? tabs[index - 1];
-          if (next) void openFile(next);
-          else {
-            ++generation;
-            release();
-            activeTab = undefined;
-            filename.textContent = "";
-            notice.textContent = "选择要阅读的 PDF。";
-          }
-        }
-        renderTabs();
-      });
+      const close = button(group, "×", () => closeTab(tab));
       close.setAttribute("aria-label", "关闭 " + tab.file.name);
     }
   }
 
   function currentCitation(pageNumber = viewer.currentPageNumber) {
-    return { file: fileId, name: activeTab.file.name, page: pageNumber };
+    const label = printedPage(pageNumber);
+    return { file: fileId, name: activeTab.file.name, page: pageNumber, ...(label ? { printed: label } : {}) };
   }
 
   function readSelection() {
@@ -179,6 +273,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
       text.length <= MAX_QUOTE && Number.isInteger(pageNumber)
       ? { citation: currentCitation(pageNumber), text } : undefined;
     previewButton.disabled = !selected;
+    regions.selectText(selected, selected && selection.rangeCount ? selection.getRangeAt(0) : null, firstPage);
   }
   document.addEventListener("selectionchange", readSelection, { signal: viewerLifetime.signal });
 
@@ -187,7 +282,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     preview = selected;
     excerptLabel.textContent = preview.citation.name + " · " + citationLabel(preview.citation);
     quoteEdit.value = preview.text;
-    printPage.value = "";
+    printPage.value = preview.citation.printed || "";
     requestFormat.checked = false;
     editor.hidden = false;
     quoteEdit.focus();
@@ -197,7 +292,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     event.preventDefault();
     const value = quoteEdit.value.trim();
     if (!excerpt || !preview || !value || value.length > MAX_QUOTE) return;
-    excerpt.stage({ ...preview.citation, ...(printPage.value.trim() ? { printed: printPage.value.trim() } : {}) },
+    excerpt.stage({ ...preview.citation, printed: printPage.value.trim() || undefined },
       value, requestFormat.checked, () => showPending(false));
     editor.hidden = true;
     preview = undefined;
@@ -257,7 +352,10 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   function updateControls() {
     const current = viewer?.currentPageNumber ?? 0;
     copyFormat.disabled = !documentReady;
-    [page, zoomOut, zoomIn, zoomModes, outlineButton, searchButton].forEach(el => { el.disabled = !documentReady; });
+    [page, zoomOut, zoomIn, zoomModes, outlineButton, searchButton, layout, printed].forEach(el => { el.disabled = !documentReady; });
+    const label = documentReady && printedPage(current);
+    printed.textContent = label ? "书页 " + label : "书页";
+    mappingLabel.textContent = "PDF " + current + " 对应印刷页";
     previous.disabled = !documentReady || current <= 1;
     next.disabled = !documentReady || current >= pdfDocument?.numPages;
     page.value = documentReady ? String(current) : "";
@@ -277,8 +375,14 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     dirty = false;
     const rawScale = viewer.currentScaleValue;
     const scale = rawScale === "page-width" || rawScale === "page-fit" ? rawScale : viewer.currentScale;
-    const position = { session, file: fileId, name: activeTab.file.name, page: viewer.currentPageNumber, scale };
+    // PDF.js reports the first visible page for its XYZ point. While
+    // straddling a page break this can differ from the active page field.
+    const point = location && [location.left, location.top].every(Number.isFinite)
+      ? [location.left, location.top] : undefined;
+    const position = { session, file: fileId, name: activeTab.file.name, page: viewer.currentPageNumber, scale, layout: layout.value,
+      ...(point ? { point, anchorPage: location.pageNumber } : {}), ...(offset !== undefined ? { offset } : {}) };
     activeTab.position = position;
+    recent?.remember(activeTab);
     writes = writes.then(() => ctx.call("save", position)).catch(() => {
       if (!disposed) notice.textContent = "无法保存当前阅读位置。";
     });
@@ -295,6 +399,10 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
   function release() {
     save();
     documentReady = false;
+    regions.reset();
+    mapping.hidden = true;
+    location = offset = labels = undefined;
+    cancelAnimationFrame(resizeFrame);
     fileId = undefined;
     documentLifetime?.abort();
     documentLifetime = undefined;
@@ -320,17 +428,20 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
 
   function goTo(value) {
     if (documentReady && Number.isInteger(value) && value >= 1 && value <= pdfDocument.numPages) {
+      location = undefined;
       viewer.currentPageNumber = value;
+      viewer.update();
       save();
     } else updateControls();
   }
 
   function zoom(factor) {
     const previousPage = viewer.currentPageNumber;
+    const anchor = location;
     viewer.currentScaleValue = Math.min(6, Math.max(0.1, viewer.currentScale * factor));
     cancelAnimationFrame(zoomFrame);
     zoomFrame = requestAnimationFrame(() => {
-      if (documentReady) viewer.scrollPageIntoView({ pageNumber: previousPage });
+      if (documentReady) restore(previousPage, anchor?.pageNumber === previousPage ? [anchor.left, anchor.top] : undefined);
     });
     save();
   }
@@ -403,6 +514,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
       const bytes = await readFirstChunk(file);
       if (!current()) return;
       if (!viewer) {
+        modes = views;
         eventBus = new views.EventBus();
         linkService = new views.PDFLinkService({ eventBus });
         linkService.externalLinkEnabled = false;
@@ -413,8 +525,16 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
           maxCanvasPixels: 9000000, maxCanvasDim: 4096, abortSignal: viewerLifetime.signal,
         });
         linkService.setViewer(viewer);
-        eventBus.on("pagechanging", changed, { signal: viewerLifetime.signal });
+        eventBus.on("pagechanging", () => { location = undefined; changed(); }, { signal: viewerLifetime.signal });
         eventBus.on("scalechanging", changed, { signal: viewerLifetime.signal });
+        eventBus.on("pagerendered", ({ pageNumber }) => regions.paint(pageNumber), { signal: viewerLifetime.signal });
+        eventBus.on("updateviewarea", event => {
+          if (!documentReady || !event.location) return;
+          location = event.location;
+          dirty = true;
+          clearTimeout(timer);
+          timer = setTimeout(save, 260);
+        }, { signal: viewerLifetime.signal });
         eventBus.on("textlayerrendered", ({ pageNumber }) => highlight(pageNumber, true), { signal: viewerLifetime.signal });
         eventBus.on("updatefindmatchescount", ({ matchesCount }) => {
           hits.textContent = matchesCount.total ? matchesCount.current + " / " + matchesCount.total : "";
@@ -447,6 +567,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
         void openFile(duplicate);
         return;
       }
+      if (tab.key !== key) tab.position = undefined;
       tab.key = key;
       const position = tab.position ?? await ctx.call("position", { session, file: key }).catch(() => null);
       if (!current()) return;
@@ -455,9 +576,19 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
       const initialized = () => {
         if (!current()) return;
         const scale = position?.scale ?? "page-width";
+        layout.value = position?.layout ?? "continuous";
+        offset = position?.offset;
+        setLayout();
         viewer.currentScaleValue = scale;
-        viewer.currentPageNumber = Math.min(doc.numPages, position?.page ?? 1);
         documentReady = true;
+        restore(Math.min(doc.numPages, position?.anchorPage ?? position?.page ?? 1), position?.point);
+        regions.open(doc, key);
+        void doc.getPageLabels().then(value => {
+          if (!current() || !value) return;
+          labels = value;
+          updateControls();
+          regions.showList();
+        }).catch(() => {});
         notice.textContent = pendingCitation && pendingCitation.file !== key ? "此文件和待跳转引用的文件标识不一致。" : "";
         updateControls();
         if (pendingCitation?.file === key) applyCitation(pendingCitation);
@@ -508,6 +639,10 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
       toggleSearch(true);
     }
   });
+  if (recent?.last) {
+    tabs.push(recent.last);
+    void openFile(recent.last);
+  }
   void ctx.call("position", { session }).then(recent => {
     if (!disposed && !generation && !pendingCitation && recent) notice.textContent = "上次阅读 " + recent.name + " · 第 " + recent.page + " 页。重新选择该文件即可继续。";
   }).catch(() => {});
@@ -516,6 +651,7 @@ export function mountReader(root, session, ctx, signal, excerpt, citationResolve
     if (disposed) return;
     disposed = true;
     release();
+    resize.disconnect();
     viewerLifetime.abort();
     signal.removeEventListener("abort", dispose);
     tabs.length = 0;

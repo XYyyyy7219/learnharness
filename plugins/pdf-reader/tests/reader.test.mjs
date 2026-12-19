@@ -7,6 +7,7 @@ import { setImmediate as nextTick } from "node:timers/promises";
 import backend from "../src/backend.cjs";
 import { createRangeTransport, identifyFile, readFirstChunk } from "../src/file-source.js";
 import { activate } from "../dist/main.js";
+import { cropGeometry, relativeBox } from "../src/regions.js";
 
 test("an older host gets an actionable compatibility dialog", () => {
   let action, dialog;
@@ -80,4 +81,55 @@ test("PDF citation requires its own reliable file id and physical page", async (
   assert.equal(parseCitation(JSON.stringify({ file, page: 0 })), null);
   assert.doesNotMatch(exportExcerpt(cite, "编辑过的摘录", false), /pdf-reader-cite/);
   assert.match(exportExcerpt(cite, "编辑过的摘录", true), /编辑过的摘录/);
+});
+
+test("page rectangles clamp reverse drags and are independent of zoom and panel position", () => {
+  const a = { left: 200, top: -100, width: 400, height: 800 };
+  const b = { left: 0, top: 0, width: 800, height: 1600 };
+  const region = relativeBox(a, 500, 300, 300, 100);
+  assert.deepEqual(region, [0.25, 0.25, 0.75, 0.5]);
+  assert.deepEqual(region, relativeBox(b, 200, 400, 600, 800));
+  assert.deepEqual(relativeBox(a, -400, -500, 990, 999), [0, 0, 1, 1]);
+  assert.equal(relativeBox(a, 200, 100, 200, 201), undefined);
+  assert.equal(relativeBox(a, 650, 100, 690, 220), undefined);
+  assert.deepEqual(cropGeometry(400, 800, region), { width: 600, height: 600, scale: 3, dx: -300, dy: -600 });
+  const large = cropGeometry(20000, 10000, [0, 0, 1, 1]);
+  assert(large.width <= 2400 && large.height <= 2400 && large.width * large.height <= 3010000);
+});
+
+test("marks persist per session and document, retain repeated annotations and validate edits", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "pdf-reader-v2-"));
+  const api = new Map();
+  const restart = () => backend.activate({ dataDirectory: directory, handle: (name, callback) => api.set(name, callback) });
+  const source = { session: "lesson", file: "c".repeat(64) };
+  const mark = { page: 401, rects: [[0, 0.1, 0.7, 1]], note: "复习", quote: "惯性系" };
+  const call = (action, input = {}) => api.get("marks")({ ...source, action, ...input });
+  try {
+    restart();
+    const [{ id }] = call("add", mark);
+    assert.notEqual(call("add", mark)[1].id, id);
+    assert.deepEqual(call("list", { session: "other" }), []);
+    assert.deepEqual(call("list", { file: "d".repeat(64) }), []);
+    assert.equal(call("edit", { id, note: "修改" })[0].quote, mark.quote);
+    restart();
+    assert.equal(call("list")[0].note, "修改");
+    assert.throws(() => call("edit", { id, note: "x".repeat(2001) }));
+    for (const rects of [[], [[0, 0, 0, 1]], [[0, 0, 1, 2]], [[0, 0, NaN, 1]]]) {
+      assert.throws(() => call("add", { ...mark, rects }));
+    }
+    assert.throws(() => call("delete", { id, session: "other" }));
+    assert.equal(call("delete", { id }).length, 1);
+    const position = { ...source, name: "同名.pdf", page: 401, layout: "spread", point: [15.5, 603.75], anchorPage: 400, scale: 1.25, offset: -9 };
+    api.get("save")(position);
+    restart();
+    assert.deepEqual(api.get("position")(source).point, position.point);
+    assert.equal(api.get("position")(source).anchorPage, 400);
+    assert.equal(api.get("position")(source).offset, -9);
+    for (const bad of [{ anchorPage: 0 }, { offset: NaN }, { point: [10] }, { point: [1, Infinity] }, { layout: "wrong" }]) {
+      assert.throws(() => api.get("save")({ ...position, ...bad }));
+    }
+    assert.equal(api.get("position")(source).layout, "spread");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

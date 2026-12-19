@@ -87,7 +87,18 @@ for (let round = 0; round < 2; round++) {
 		});
 		await page.setViewport({ width: 1440, height: 900 });
 		await page.goto(new URL("/chat/" + chat.id, page.url()).href, { waitUntil: "domcontentloaded" });
-		const click = async sel => { await page.waitForSelector(sel, { visible: true, timeout: 12000 }); await page.click(sel); };
+		// Keep browser input, screenshot capture and the intentional settle
+		// delays distinct when diagnosing a slow desktop run.
+		const timed = async (step, fn) => {
+			if (!process.env.LH_NAV_TIMING) return fn();
+			const start = performance.now();
+			try { return await fn(); }
+			finally { console.log("Timing", step, Math.round(performance.now() - start), "ms"); }
+		};
+		const click = async sel => {
+			await timed("ready " + sel, () => page.waitForSelector(sel, { visible: true, timeout: 12000 }));
+			await timed("click " + sel, () => page.click(sel));
+		};
 		const button = async name => {
 			const found = await page.evaluate(name => {
 				const btn = Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === name && b.offsetWidth);
@@ -96,10 +107,10 @@ for (let round = 0; round < 2; round++) {
 			}, name);
 			assert(found, name);
 		};
-		const shot = name => page.screenshot({ path: path.join(out, name + ".png") });
+		const shot = name => timed("shot " + name, () => page.screenshot({ path: path.join(out, name + ".png") }));
 		const land = async id => {
 			const selector = '[data-reading-key="' + id + '-t0"].lh-source-highlight';
-			await page.waitForSelector(selector, { timeout: 11000 });
+			await timed("target " + id, () => page.waitForSelector(selector, { timeout: 11000 }));
 			await delay(820);
 			const y = await page.$eval(selector, e => e.getBoundingClientRect().top);
 			console.log("Landed", id, y);
@@ -178,7 +189,7 @@ for (let round = 0; round < 2; round++) {
 			await shot("08-restart");
 		}
 		await click(dir);
-		await page.waitForSelector('aside[aria-label="学习目录"] details');
+		await timed("outline", () => page.waitForSelector('aside[aria-label="学习目录"] details'));
 		if (round === 0) {
 			await shot("01-outline");
 			// Simulate the anchor arriving later than its session record.

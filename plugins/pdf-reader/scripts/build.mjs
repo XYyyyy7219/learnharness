@@ -10,7 +10,7 @@ await fs.mkdir(assets, { recursive: true });
 for (const dir of [output, assets]) {
   if ((await fs.lstat(dir)).isSymbolicLink()) throw new Error("构建目录不能是文件链接。");
 }
-for (const src of ["reader.js", "file-source.js", "citations.js"]) await fs.copyFile(path.join(root, "src", src), path.join(assets, src));
+for (const src of ["reader.js", "file-source.js", "citations.js", "regions.js"]) await fs.copyFile(path.join(root, "src", src), path.join(assets, src));
 for (const src of ["main.js", "backend.cjs"]) await fs.copyFile(path.join(root, "src", src), path.join(output, src));
 await fs.copyFile(path.join(root, "manifest.json"), path.join(output, "manifest.json"));
 await fs.copyFile(path.join(root, "LICENSE"), path.join(output, "LICENSE"));

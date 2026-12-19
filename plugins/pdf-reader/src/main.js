@@ -5,6 +5,9 @@ export function activate(ctx) {
   const openPanels = new WeakMap();
   const controllers = new Map();
   const pendingExcerpts = new Map();
+  // Keep only the last authorized File per recent session. No native
+  // paths, file bytes, render workers or permissions are persisted here.
+  const recentFiles = new Map();
   let queuedCitation;
   let width = 0.55;
   let widthEdited = false;
@@ -29,7 +32,7 @@ export function activate(ctx) {
       return { ...input, content: { ...input.content, text: [input.content.text, excerpt.text].filter(Boolean).join("\n\n") } };
     },
   }));
-  ctx.cleanup(() => { controllers.clear(); pendingExcerpts.clear(); queuedCitation = undefined; });
+  ctx.cleanup(() => { controllers.clear(); pendingExcerpts.clear(); recentFiles.clear(); queuedCitation = undefined; });
 
   if (typeof ctx.registerCodeBlock === "function") ctx.cleanup(ctx.registerCodeBlock({
     language: "pdf-reader-cite",
@@ -102,6 +105,13 @@ export function activate(ctx) {
             cancel: clearExcerpt,
           } : null, citation => {
             if (queuedCitation?.route === route && queuedCitation.citation === citation) queuedCitation = undefined;
+          }, {
+            last: recentFiles.get(session),
+            remember(tab) {
+              recentFiles.delete(session);
+              if (tab && !ctx.signal.aborted) recentFiles.set(session, { file: tab.file, position: tab.position, key: tab.key });
+              if (recentFiles.size > 3) recentFiles.delete(recentFiles.keys().next().value);
+            },
           });
           const entry = { reader, open: () => openPanels.get(target)?.update({ collapsed: false }) };
           controllers.set(route, entry);

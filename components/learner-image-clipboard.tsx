@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useReducer, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useState } from "react";
 import { XIcon } from "lucide-react";
 import { claimClipboardImages, ClipboardImageDraft, type ClipboardImage } from "./clipboard-images";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -14,7 +14,15 @@ export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImag
 	const [local] = useState(() => new ClipboardImageDraft());
 	const draft = owner ?? local;
 	const [, refresh] = useReducer(n => n + 1, 0);
+	const attach = useCallback((file: File) => {
+		if (!enabled) return false;
+		const length = draft.images.length;
+		draft.add([file]);
+		refresh();
+		return draft.images.length > length;
+	}, [draft, enabled]);
 	return {
+		attach,
 		images: draft.images,
 		notice: draft.notice,
 		capture: () => draft.capture(refresh),

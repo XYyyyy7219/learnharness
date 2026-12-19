@@ -184,16 +184,16 @@ test("only the opted-in session composer treats images as sendable content rathe
 	const submit = async () => act(async () => f.host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 	try {
 		await act(async () => f.root.render(<Session busy={false} />));
-		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Next problem");
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "下一题");
 		await f.paste(editor(f.host), photo("steps.gif"));
-		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Send");
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "发送");
 		await submit();
 		assert.equal(sends, 1); assert.equal(advances, 0);
 		await act(async () => f.root.render(<Session busy />));
-		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Send");
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "发送");
 		await submit(); assert.equal(sends, 2); assert.equal(stops, 0);
 		await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Remove steps.gif"]')!.click());
-		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Stop");
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "停止");
 		await submit(); assert.equal(stops, 1);
 		await act(async () => f.root.render(<Composer value="" busy={false} canSend={false} onChange={() => {}} onSend={() => assert.fail("text-only composer")} onStop={() => {}} />));
 		await f.paste(editor(f.host), photo("ignored.gif"));
@@ -251,7 +251,7 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 		const submit = async () => act(async () => form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		await paste(photo("first.gif"));
 		assert.deepEqual(thumbLabels(host), ["first.gif"]);
-		assert.equal(form().querySelector('button[type="submit"]')?.getAttribute("aria-label"), "Send");
+		assert.equal(form().querySelector('button[type="submit"]')?.getAttribute("aria-label"), "发送");
 		await submit();
 		assert.equal(posts.length, 1);
 		const first = posts[0];

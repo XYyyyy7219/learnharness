@@ -1030,6 +1030,27 @@ export function Chat({
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
+	// The PDF tool can offer a local PNG to this session's visible draft.
+	// No synthetic paste, clipboard overwrite, submission or hidden field.
+	const attachImage = composerClipboard.attach;
+	useEffect(() => {
+		const panel = pluginSidePanelRef.current;
+		if (!panel || pathname !== `/chat/${encodeURIComponent(chatId)}`) return;
+		const receive = (event: Event) => {
+			const input = composerInputRef.current;
+			if (!(event instanceof CustomEvent) || !(event.target instanceof Element)
+				|| !event.target.closest('[data-session-plugin-panel-expanded][data-plugin-shortcut-owner="pdf-reader"]')
+				|| openingDraftRef.current !== null || !input?.getClientRects().length || !isInteractionScopeEligible(input, controller)) return;
+			const file = event.detail?.file;
+			if (event.detail?.session !== chatId || !(file instanceof File) || file.type !== "image/png") return;
+			if (attachImage(file)) {
+				event.preventDefault();
+				input.focus({ preventScroll: true });
+			}
+		};
+		panel.addEventListener("lh:pdf-region", receive);
+		return () => panel.removeEventListener("lh:pdf-region", receive);
+	}, [attachImage, chatId, controller, pathname]);
 	const sideComposer = useCallback(() => composerInputRef.current, []);
 	// The shell stays mounted through composer, quiz and practice variants.
 	const sideDockAnchor = useCallback(() => sessionFindScopeRef.current?.querySelector<HTMLElement>("[data-attachment-composer]") ?? null, []);

@@ -2,7 +2,7 @@
   "id": "pdf-reader",
   "name": "PDF Reader",
   "description": "在教学或练习会话旁阅读本机 PDF。",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "apiVersion": 1,
   "minAppVersion": "0.8.0",
   "main": "main.js",
