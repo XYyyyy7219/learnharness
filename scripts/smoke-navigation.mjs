@@ -17,6 +17,7 @@ const file = path.join(profile, "data", "chats", chat.id + ".json");
 const { buildSubagentSteer } = await import("../src/core/contracts/jobs.ts");
 const other = chatStore.createChat("会话切换 · 参照课");
 const messages = [];
+const evidence = process.env.LH_EVIDENCE_TEST === "1";
 const text = text => ({ type: "text", text });
 function user(content) { messages.push({ id: "u" + messages.length, role: "user", timestamp: Date.now(), content }); }
 function say(id, content) {
@@ -43,8 +44,24 @@ user("我已预习第九章，先讲狭义相对论的两个基本原理。");
 tool("probe_done", {}, { ok: true });
 plan(["9.1 基本原理", "9.2 时空度量的相对性", "9.3 时空变换及其推论"]);
 teach("intro", "nine", "9.1 基本原理", "物理定律在所有惯性参考系中具有相同的形式。真空中的光速对所有惯性观察者相同。");
+if (evidence) {
+	const question = "真空中，光速是否随惯性观察者的运动状态而改变？";
+	const options = ["不改变", "改变"];
+	tool("quiz", { question, nodeId: "intro", type: "check", options, correctAnswer: "不改变", explanation: "真空光速是常量。" },
+		{ kind: "quiz", tool: "quiz", questionType: "check", questionText: question, correct: true, dontKnow: false,
+			options: options.map((label, i) => ({ index: i + 1, label })), correctIndices: [1], answeredAt: new Date().toISOString(),
+			answers: [{ label: "不改变", value: "不改变", index: 1 }], explanation: "真空光速是常量。" });
+	say("check-summary", "## 测评反馈\nA 概念理解：已答对光速不变的判断题。\nB 独立推导：尚未验证。\nC 解题应用：待测。");
+}
 user("继续讲时空度量。");
 teach("interval","interval","9.2 时空度量的相对性","测量一根运动尺的长度，需要在观察者所在参考系中同时测量尺的两端。");
+if (evidence) {
+	user("我想先试试推导时间膨胀。");
+	say("prompt", "以横向光钟为例，分别在车厢系和地面系观察。可以先画出半个周期里光的路径。");
+	messages.push({ id: "derivation", role: "user", timestamp: Date.now(),
+		content: [text("光钟的镜间距为 L，车厢系中 Δτ = 2L/c。在地面系，半程有 (cΔt/2)² = L² + (vΔt/2)²，所以 Δt = Δτ/√(1−v²/c²)。")] });
+	say("evidence-review", "## 学习回顾\n\n**A 概念理解**：已区分固有时与坐标时，作答中明确标出了两个参考系。\n\n**B 独立推导**：提示后完成。画出光钟的半程路径后，独立列方程并化简。\n\n**C 解题应用**：尚未验证，未提交应用题。");
+}
 for (let i = 0; i < 160; i++) {
 	user("第 " + (i + 1) + " 次练习 · 如何判断两个事件是否同时发生？");
 	say("practice" + i, i === 76 ? "历史定位实验\n\n" + "选定参考系后计算 $E=mc^2$。\n\n".repeat(48) : "先明确参考系，再比较两地已经同步的时钟。两事件的时间坐标相等，才称它们在这个参考系中同时发生。");
@@ -68,7 +85,7 @@ const until = async fn => {
 	for (let i = 0; i < 160; i++) { try { const r = await fn(); if (r) return r; } catch {} await delay(250); }
 	throw Error("Timeout: " + fn);
 };
-const textbook = process.env.LH_TEXTBOOK_TEST === "1";
+const textbook = evidence || process.env.LH_TEXTBOOK_TEST === "1";
 for (let round = 0; round < (textbook ? 3 : 2); round++) {
 	const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], { cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
 	const exit = once(child, "exit");
@@ -123,6 +140,10 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 		if (round === 2) {
 			const { verifyLinks } = await import("./smoke-textbook-links.mjs");
 			await verifyLinks({ page, out, file, writes, land, shot, click, button, dir, restart: true });
+			if (evidence) {
+				const { verifyEvidence } = await import("./smoke-evidence.mjs");
+				await verifyEvidence({ page, out, file, writes, land, shot, click, dir, restart: true });
+			}
 			continue;
 		}
 		const history = '[data-reading-key="practice76-t0"]';
@@ -299,6 +320,10 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 			if (textbook) {
 				const { verifyLinks } = await import("./smoke-textbook-links.mjs");
 				await verifyLinks({ page, out, file, writes, land, shot, click, button, dir, restart: false });
+				if (evidence) {
+					const { verifyEvidence } = await import("./smoke-evidence.mjs");
+					await verifyEvidence({ page, out, file, writes, land, shot, click, dir, restart: false });
+				}
 			}
 		}
 	} catch (err) {

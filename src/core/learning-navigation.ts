@@ -1,5 +1,6 @@
 import type { PlanTree } from "./contracts/plan.ts";
 import type { TextbookPage } from "./textbook-pages.ts";
+import type { EvidenceNote } from "./learning-evidence.ts";
 import { confirmedLessonPositions } from "./contracts/plan.ts";
 import { sendToUserText, type LhMessage } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation } from "./plugin-questions.ts";
@@ -14,6 +15,7 @@ export interface LessonLink {
 	nodeId?: string;
 	target: Passage;
 	pages?: TextbookPage[];
+	evidence?: EvidenceNote[];
 }
 export interface OutlineRow {
 	id: string;
@@ -32,7 +34,8 @@ export interface LearningIndex {
 	plans: LessonPlan[];
 	activePlan?: LessonPlan;
 	markers: Map<string, string>;
-	passages: Map<string, Passage & { text: string }>;
+	passages: Map<string, Passage & { text: string; lessonId?: string }>;
+	checks: Map<string, string>;
 	rows: OutlineRow[];
 	current?: string;
 }
@@ -58,7 +61,7 @@ export function validOutline(value: unknown): value is LearningOutline {
 
 // Detect edits or a shifted text block inside a surviving native message.
 // The signature is a change detector only, never a way to search for a target.
-function signature(text: string) {
+export function passageSignature(text: string) {
 	let hash = 2166136261;
 	for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
 	return text.length + ":" + (hash >>> 0);
@@ -99,7 +102,7 @@ export function readLessonTree(value: unknown): PlanTree | undefined {
  * prose may finish a binding. No inference from titles, timestamps or proximity
  * across an unrelated learner turn. */
 export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
-	const index: LearningIndex = { plans: [], markers: new Map(), passages: new Map(), rows: [] };
+	const index: LearningIndex = { plans: [], markers: new Map(), passages: new Map(), checks: new Map(), rows: [] };
 	const seen = new Set<string>(), duplicate = new Set<string>();
 	for (const m of messages) {
 		if (seen.has(m.id)) duplicate.add(m.id);
@@ -177,9 +180,9 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 			if (typeof text === "string") {
 				const partId = m.id + "-t" + textNo++;
 				if (!text.trim()) continue;
-				const target = { messageId: m.id, partId, signature: signature(text) };
-				index.passages.set(partId, { ...target, text });
+				const target = { messageId: m.id, partId, signature: passageSignature(text) };
 				bind(target, text);
+				index.passages.set(partId, { ...target, text, lessonId: index.current });
 				preceding = target;
 				continue;
 			}
@@ -201,13 +204,24 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 			const type = normalizeQuizType(tag.type);
 			enter(tag.nodeId, id);
 			if (type !== "predict") {
-				if (preceding) bind(preceding, index.passages.get(preceding.partId)!.text);
+				if (preceding) {
+					const passage = index.passages.get(preceding.partId)!;
+					bind(preceding, passage.text);
+					if (plan.current === tag.nodeId) passage.lessonId = index.current;
+				}
 				pending = undefined;
+			}
+			if (plan.current === tag.nodeId && index.current && annotation.status === "absent") {
+				index.checks.set(answerReadingKey(m.id, block.id), index.current);
 			}
 			preceding = undefined;
 		}
 	}
 	return index;
+}
+
+export function answerReadingKey(messageId: string, callId: string) {
+	return "answer:" + JSON.stringify([messageId, callId]);
 }
 
 /** Append by immutable event identity, retaining missing targets for repair.

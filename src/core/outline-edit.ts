@@ -1,18 +1,38 @@
 import { resolvePassage, type LearningOutline, type LearningIndex, type OutlineRow } from "./learning-navigation.ts";
 import { sameTextbookPage, textbookPage, textbookPages, type TextbookPage } from "./textbook-pages.ts";
+import { evidenceAnswers, validEvidenceNote, type EvidenceNote } from "./learning-evidence.ts";
+import type { LhMessage } from "./native-messages.ts";
 
 export type OutlineEdit =
+	| { type: "record-evidence" | "remove-evidence"; id: string; linkId: string; note: EvidenceNote }
 	| { type: "attach-page" | "detach-page"; id: string; linkId: string; page: TextbookPage; partId: string; signature: string }
 	| { type: "move"; id: string; by: -1 | 1 }
 	| { type: "merge"; id: string; into: string }
 	| { type: "save"; id?: string; chapter: string; title: string; linkId?: string; partId?: string; signature?: string; planId?: string; nodeId?: string };
 
 // A narrow command, never a replacement ChatRecord or client-supplied transcript.
-export function editOutline(outline: LearningOutline, index: LearningIndex, edit: OutlineEdit, newId: string): LearningOutline | undefined {
+export function editOutline(outline: LearningOutline, index: LearningIndex, edit: OutlineEdit, newId: string, messages?: readonly LhMessage[]): LearningOutline | undefined {
 	const rows = outline.rows.slice();
 	const i = rows.findIndex(r => r.id === edit.id);
 	const row = rows[i];
-	if (edit.type === "attach-page" || edit.type === "detach-page") {
+	if (edit.type === "record-evidence" || edit.type === "remove-evidence") {
+		const link = row?.links.find(item => item.id === edit.linkId);
+		if (!link || !row || !validEvidenceNote(edit.note) || (link.evidence !== undefined &&
+			(!Array.isArray(link.evidence) || !link.evidence.every(validEvidenceNote)))) return;
+		const { axis, answerId, signature, support } = edit.note;
+		const evidence = link.evidence?.slice() ?? [];
+		const at = evidence.findIndex(n => n.answerId === answerId && n.axis === axis);
+		if (edit.type === "remove-evidence") {
+			if (at < 0 || evidence[at]!.signature !== signature) return;
+			evidence.splice(at, 1);
+		} else {
+			if (!messages || !resolvePassage(index, link.target)) return;
+			const answer = evidenceAnswers(messages, index).get(answerId);
+			if (!answer?.selectable || answer.signature() !== signature) return;
+			evidence[at < 0 ? evidence.length : at] = { axis, answerId, signature, support };
+		}
+		rows[i] = { ...row, links: row.links.map(item => item === link ? { ...item, evidence } : item) };
+	} else if (edit.type === "attach-page" || edit.type === "detach-page") {
 		const link = row?.links.find(item => item.id === edit.linkId);
 		const page = textbookPage(edit.page);
 		if (!row || !link || !page || edit.partId !== link.target.partId || edit.signature !== link.target.signature) return;

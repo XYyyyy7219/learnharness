@@ -427,7 +427,7 @@ export function updateLearningOutline(id: string, revision: number, edit: Outlin
 	const index = indexLearning(record.messages);
 	const outline = accumulateOutline(record.learningOutline, index);
 	if (outline.revision !== revision) return;
-	const next = editOutline(outline, index, edit, "manual:" + randomUUID());
+	const next = editOutline(outline, index, edit, "manual:" + randomUUID(), record.messages);
 	if (!next) return;
 	record.learningOutline = next;
 	writeChat(record, true);

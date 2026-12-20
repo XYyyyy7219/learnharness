@@ -13,6 +13,7 @@ import { latestTree, PlanPopup, type PopupMessage } from "./plan-block";
 
 import { capture } from "./reading-position";
 import { PageLessons, TextbookChips, useTextbookNavigation, type TextbookSurface } from "./textbook-navigation";
+import { LearningEvidencePanel } from "./learning-evidence-panel";
 import type { ReadingPosition as Stop } from "../electron/reading-position-codec.cjs";
 const chip = "lh-no-drag inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-accent";
 const action = "rounded px-2 py-1 text-xs hover:bg-accent disabled:cursor-default disabled:opacity-50";
@@ -136,6 +137,7 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 		{!open && notice && <span role="status" className="absolute top-full right-2 z-20 rounded border bg-background p-2 text-xs">{notice}</span>}
 	</>;
 	return { chatId, open, setOpen, toolbar, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
+		messages, showAnswer: (key: string) => arrive({ key, offset: 16 }, "jump"),
 		damaged: saved !== undefined && !validOutline(saved) };
 }
 
@@ -227,6 +229,8 @@ export function PlanPanel() {
 function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof useLearningNavigation> }) {
 	const [editing, setEditing] = useState<OutlineRow | "new">();
 	const [manage, setManage] = useState(false);
+	const [evidence, setEvidence] = useState(false);
+	if (evidence && nav.messages) return <LearningEvidencePanel messages={nav.messages} nav={nav} back={() => setEvidence(false)} />;
 	const chapters = new Map<string, OutlineRow[]>();
 	for (const row of nav.outline.rows) {
 		if (!chapters.has(row.chapter)) chapters.set(row.chapter, []);
@@ -237,6 +241,8 @@ function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof 
 		<header className="flex items-center justify-between px-4 py-3">
 			<h2 className="text-sm font-semibold">{nav.textbook.source ? "本页讲解" : "学习目录"}</h2>
 			{nav.textbook.source && <button type="button" className={action + " ml-auto"} onClick={nav.textbook.clear}>返回目录</button>}
+			{!nav.textbook.source && !editing && !manage && <button type="button" className={action + " text-primary"} data-testid="evidence-chip"
+				onClick={() => setEvidence(true)}>证据</button>}
 			{!nav.textbook.source && !nav.damaged && !editing && <div className="ml-auto">
 				<button type="button" className={action} onClick={() => setEditing("new")}>补建</button>
 				<button type="button" className={action} onClick={() => setManage(!manage)}>{manage ? "完成" : "编辑"}</button>

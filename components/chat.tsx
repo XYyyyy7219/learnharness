@@ -59,6 +59,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
 	firstSourceTextParts,
+	answerReadingKey,
 	type LearningOutline,
 	cliContextWindowOf,
 	messageAnchorId,
@@ -1860,7 +1861,9 @@ export function Chat({
 					// Pending/streaming questions live in the dock; answered ones
 					// appear inline as graded records.
 					if (part.state === "output-available") {
-						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
+						const card = <AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />;
+						return rendered(part.sourceMessageId && part.toolCallId && (part.type === "tool-quiz" || part.type === "tool-explain")
+							? <div key={pi} data-reading-key={answerReadingKey(part.sourceMessageId, part.toolCallId)}>{card}</div> : card);
 					}
 					return rendered(null, "plain-tool");
 				}

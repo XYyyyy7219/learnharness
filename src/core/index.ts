@@ -92,6 +92,7 @@ export * from "./search.ts"; // search port (search wave, 2026-09-20)
 export * from "./session-find.ts";
 export * from "./session-navigation.ts";
 export * from "./learning-navigation.ts";
+export * from "./learning-evidence.ts";
 export * from "./outline-edit.ts";
 export * from "./textbook-pages.ts";
 // auth-keys.ts (auth-keys wave, 2026-09-19): the curated key catalog +
