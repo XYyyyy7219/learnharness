@@ -81,6 +81,7 @@ const otherBefore = fs.readFileSync(otherFile, "utf8");
 assert.equal(JSON.parse(before).learningOutline.rows.length, 3);
 console.log("Fixture", profile, messages.length);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(LH_|ELECTRON_RUN_AS_NODE|OPENAI_|ANTHROPIC_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)/i.test(key)));
+env.LH_UPDATE_FEED = "http://127.0.0.1:1/";
 const until = async fn => {
 	for (let i = 0; i < 160; i++) { try { const r = await fn(); if (r) return r; } catch {} await delay(250); }
 	throw Error("Timeout: " + fn);

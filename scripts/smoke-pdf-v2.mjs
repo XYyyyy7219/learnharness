@@ -13,6 +13,17 @@ const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]);
 fs.mkdirSync(out, { recursive: true });
 const profile = fs.mkdtempSync(path.join(out, "profile-"));
 process.env.LH_DATA_DIR = path.join(profile, "data");
+// An existing community copy takes priority over the default bundled reader.
+// Exercise that upgrade layout without reading or executing a user's plugins.
+const communityReader = process.env.LH_COMMUNITY_READER_TEST === "1";
+const readerRoot = path.join(profile, "data", "plugins", "pdf-reader");
+if (communityReader) {
+	const bundled = path.join(path.dirname(exe), "resources", "server", "standalone", "core-plugins", "pdf-reader");
+	fs.cpSync(bundled, path.join(readerRoot, "dist"), { recursive: true });
+	fs.writeFileSync(path.join(profile, "data", "plugins-state.json"), JSON.stringify({
+		version: 1, enabled: { "pdf-reader": true }, communityEnabled: true, catalog: {},
+	}));
+}
 const { chatStore } = await import("../src/store/chats.ts");
 const lesson = chatStore.createChat("力学 · 教材阅读实验");
 const other = chatStore.createChat("电磁学 · 对照课");
@@ -302,5 +313,10 @@ for (const round of [0, 1]) {
 		await Promise.race([exit, delay(7000, null, { ref: false })]);
 		if (child.exitCode === null) child.kill();
 	}
+}
+if (communityReader) {
+	assert(fs.existsSync(path.join(readerRoot, "data", "positions")));
+	assert(!fs.existsSync(path.join(profile, "data", "core-plugin-data", "pdf-reader", "positions")));
+	console.log("Community PDF Reader used its original data directory");
 }
 console.log("PDF V2 desktop smoke passed, zero browsing writes, original files unchanged");
