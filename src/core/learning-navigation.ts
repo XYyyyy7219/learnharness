@@ -1,3 +1,4 @@
+import { buildLessonPlan, chapterHeading, chapterKey, identifyLesson, locationOf, lessonKinds, type LessonKind, type LessonLocation, type PlanLocation, type ChapterEntry } from "./navigation-structure.ts";
 import type { PlanTree } from "./contracts/plan.ts";
 import type { TextbookPage } from "./textbook-pages.ts";
 import type { EvidenceNote } from "./learning-evidence.ts";
@@ -10,6 +11,10 @@ import { createTree } from "./plan-tree.ts";
 // IDs belong to one chat. A plan is an occurrence, never a version or slug.
 export interface Passage { messageId: string; partId: string; signature: string }
 export interface LessonLink {
+	overview?: boolean;
+	title?: string;
+	kind?: LessonKind;
+	hidden?: boolean;
 	id: string;
 	planId?: string;
 	nodeId?: string;
@@ -18,19 +23,27 @@ export interface LessonLink {
 	evidence?: EvidenceNote[];
 }
 export interface OutlineRow {
+	group?: string;
+	preferredPlan?: string;
 	id: string;
 	chapter: string;
 	title: string;
 	links: LessonLink[];
 }
-export interface LearningOutline { version: 1; revision: number; rows: OutlineRow[] }
+export interface LearningOutline { version: 1; navigation?: 2; revision: number; rows: OutlineRow[]; chapters?: ChapterEntry[] }
 export interface LessonPlan {
+	series: string;
+	chapter?: string;
+	revision: number;
+	inherited: Set<string>;
+	sections: Map<string, string>;
 	id: string;
 	tree: PlanTree;
 	current: string | null;
 	visited: Set<string>;
 }
 export interface LearningIndex {
+	chapters: ChapterEntry[];
 	plans: LessonPlan[];
 	activePlan?: LessonPlan;
 	markers: Map<string, string>;
@@ -45,13 +58,19 @@ export function validOutline(value: unknown): value is LearningOutline {
 	const data = value as LearningOutline | undefined;
 	if (data?.version !== 1 || !Number.isSafeInteger(data.revision) || data.revision < 0 || !Array.isArray(data.rows)) return false;
 	const rows = new Set<string>(), links = new Set<string>();
+	if (data.chapters !== undefined && (!Array.isArray(data.chapters) || !data.chapters.every(c =>
+		c && nonempty(c.chapter) && nonempty(c.title) && nonempty(c.target?.messageId) && nonempty(c.target.partId)
+		&& nonempty(c.target.signature)))) return false;
 	for (const row of data.rows) {
 		if (!row || !nonempty(row.id) || rows.has(row.id) || !nonempty(row.chapter) || !nonempty(row.title)
-			|| !Array.isArray(row.links) || !row.links.length) return false;
+			|| (row.group !== undefined && !nonempty(row.group)) || !Array.isArray(row.links) || !row.links.length) return false;
 		rows.add(row.id);
 		for (const link of row.links) {
 			if (!link || !nonempty(link.id) || links.has(link.id) || !nonempty(link.target?.messageId)
 				|| !nonempty(link.target.partId) || !nonempty(link.target.signature)
+				|| (link.overview !== undefined && typeof link.overview !== "boolean")
+				|| (link.hidden !== undefined && typeof link.hidden !== "boolean")
+				|| (link.kind !== undefined && !lessonKinds.includes(link.kind)) || (link.title !== undefined && !nonempty(link.title))
 				|| (link.planId !== undefined && !nonempty(link.planId)) || (link.nodeId !== undefined && !nonempty(link.nodeId))) return false;
 			links.add(link.id);
 		}
@@ -72,25 +91,6 @@ export function resolvePassage(index: LearningIndex, target?: Passage) {
 	if (match?.messageId === target.messageId && match.signature === target.signature) return match;
 }
 
-function chapterNumber(n: string) {
-	const digits = "零一二三四五六七八九";
-	const value = Number(n);
-	if (!(value > 0 && value < 100)) return n;
-	return (value >= 10 ? (value >= 20 ? digits[Math.floor(value / 10)] : "") + "十" : "") + (value % 10 ? digits[value % 10] : "");
-}
-function sectionOf(label: string, text: string) {
-	const heading = text.split("\n", 1)[0]!.replace(/^[#*\s]+|[*\s]+$/g, "");
-	const numbered = /^(?:第[一二三四五六七八九十百〇零\d]+章[\s·:：-]*)?(?:§\s*)?(\d{1,3})[.．](\d{1,3})(?!\d)/;
-	const source = numbered.test(label) ? label : numbered.test(heading) && heading.length <= 80 ? heading : label;
-	const match = numbered.exec(source);
-	if (match) {
-		const key = match[1] + "." + match[2];
-		const title = source.slice(match[0].length).replace(/^(?:[.．]\d+)+/, "").replace(/^[\s·:：-]+/, "");
-		return { chapter: "第" + chapterNumber(match[1]!) + "章", title: key + (title ? " " + title : ""), key };
-	}
-	const chapter = /^(第[一二三四五六七八九十百〇零\d]+章)/.exec(label)?.[1];
-	return { chapter: chapter ?? "未标明章节", title: label, key: undefined };
-}
 export function readLessonTree(value: unknown): PlanTree | undefined {
 	const tree = value as PlanTree;
 	if (!Array.isArray(tree?.nodes) || !tree.nodes.length || !Array.isArray(tree.edges)
@@ -102,7 +102,7 @@ export function readLessonTree(value: unknown): PlanTree | undefined {
  * prose may finish a binding. No inference from titles, timestamps or proximity
  * across an unrelated learner turn. */
 export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
-	const index: LearningIndex = { plans: [], markers: new Map(), passages: new Map(), checks: new Map(), rows: [] };
+	const index: LearningIndex = { plans: [], chapters: [], markers: new Map(), passages: new Map(), checks: new Map(), rows: [] };
 	const seen = new Set<string>(), duplicate = new Set<string>();
 	for (const m of messages) {
 		if (seen.has(m.id)) duplicate.add(m.id);
@@ -121,10 +121,10 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 	}
 	const failed = new Set(messages.flatMap(m => m.role === "toolResult" && m.toolName === "send_to_user" && m.isError ? [m.toolCallId] : []));
 	let plan: LessonPlan | undefined, planCallId: string | undefined;
-	let pending: { id: string; nodeId: string } | undefined;
-	let preceding: Passage | undefined, lastSection: string | undefined;
+	let pending: { id: string; nodeId: string; location: LessonLocation } | undefined;
+	let preceding: Passage | undefined;
 	let bound = false;
-	const enter = (nodeId: string, id: string, explicit = false) => {
+	const enter = (nodeId: string, id: string, location?: LessonLocation) => {
 		pending = undefined;
 		if (!plan?.tree.nodes.some(n => n.id === nodeId)) return;
 		if (plan.current !== nodeId) {
@@ -133,21 +133,19 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 			index.current = undefined;
 			bound = false;
 		}
-		if (!bound || explicit) pending = { id, nodeId };
+		if (!bound || location) pending = { id, nodeId, location: location ?? {} };
 	};
 	const bind = (target: Passage, text: string) => {
 		if (!plan || !pending) return;
 		const { id, nodeId } = pending;
 		const node = plan.tree.nodes.find(n => n.id === nodeId)!;
-		const section = sectionOf(node.title.trim(), text);
-		const link = { id, planId: plan.id, nodeId, target };
+		const { chapter, title, group, kind, linkTitle, overview } = identifyLesson(plan, node.title.trim(), text, pending.location);
+		const link: LessonLink = { id, planId: plan.id, nodeId, target, title: linkTitle, kind, ...(overview && { overview }) };
 		const prior = index.rows.at(-1);
-		// L3 units under a single numbered section share a row, but each
-		// original entry point survives. A fresh plan starts a new occurrence.
-		if (prior && prior.links[0]?.planId === plan.id && ((section.key && lastSection === section.key) || prior.links.at(-1)?.nodeId === nodeId)) {
+		if (prior && kind !== "chapter-plan" && prior.links[0]?.kind !== "chapter-plan" &&
+			((group && prior.group === group) || (!group && !prior.group && prior.links.at(-1)?.planId === plan.id && prior.links.at(-1)?.nodeId === nodeId))) {
 			prior.links.push(link);
-		} else index.rows.push({ id, chapter: section.chapter, title: section.title, links: [link] });
-		lastSection = section.key;
+		} else index.rows.push({ id, group, chapter, title, links: [link] });
 		index.current = id;
 		bound = true;
 		pending = undefined;
@@ -155,11 +153,13 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 	for (const m of messages) {
 		if (m.role === "user") { pending = preceding = undefined; continue; }
 		if (m.role === "toolResult" && m.toolName === "plan_init") {
-			const result = m.details as { ok?: boolean; tree?: PlanTree } | undefined;
+			const result = m.details as { ok?: boolean; tree?: PlanTree } & PlanLocation | undefined;
 			if (m.isError || result?.ok !== true) continue;
-			pending = preceding = index.current = undefined;
+			pending = preceding = undefined;
 			const tree = readLessonTree(result.tree);
-			plan = tree && nonempty(m.id) && !duplicate.has(m.id) ? { id: m.id, tree, current: null, visited: new Set() } : undefined;
+			plan = tree && nonempty(m.id) && !duplicate.has(m.id) ? buildLessonPlan(m.id, tree, result, plan) : undefined;
+			if (!plan?.current) index.current = undefined;
+			bound = false;
 			index.activePlan = plan;
 			planCallId = m.toolCallId;
 			if (plan) index.plans.push(plan);
@@ -181,6 +181,10 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 				const partId = m.id + "-t" + textNo++;
 				if (!text.trim()) continue;
 				const target = { messageId: m.id, partId, signature: passageSignature(text) };
+				const chapter = pending?.location.kind === "chapter-plan" ? pending.location.chapter || plan?.chapter :
+					/^\s*#{1,6}\s*第/.test(text) ? chapterHeading(text) : undefined;
+				if (chapter) index.chapters.push({ chapter, series: plan?.chapter && chapterKey(plan.chapter) === chapterKey(chapter) ? plan.series : undefined,
+					title: text.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "").slice(0, 120), target });
 				bind(target, text);
 				index.passages.set(partId, { ...target, text, lessonId: index.current });
 				preceding = target;
@@ -191,7 +195,7 @@ export function indexLearning(messages: readonly LhMessage[]): LearningIndex {
 			const annotation = readPluginQuestionMessageAnnotation(m, i);
 			if (block.name === "lesson_position" && annotation.status === "absent") {
 				const nodeId = positions.get(block);
-				if (nodeId) enter(nodeId, id, true);
+				if (nodeId) enter(nodeId, id, locationOf(block.arguments));
 				else pending = undefined;
 				preceding = undefined;
 				continue;
@@ -224,37 +228,99 @@ export function answerReadingKey(messageId: string, callId: string) {
 	return "answer:" + JSON.stringify([messageId, callId]);
 }
 
-/** Append by immutable event identity, retaining missing targets for repair.
- * Never replace a manual title, order, grouping, or repaired binding. */
+// Enrich V1 links by event identity, never by title. A repaired target and
+// all user-owned fields stay on their original link, even after a merge.
+function upgradeRows(saved: LearningOutline, index: LearningIndex) {
+	if (saved.navigation === 2 || !saved.rows.length) return saved.rows.slice();
+	const events = new Map(index.rows.flatMap(row => row.links.map(link => [link.id, { row, link }] as const)));
+	const nodes = new Map(index.plans.map(p => [p.id, new Map(p.tree.nodes.map(n => [n.id, n.title]))]));
+	const pending = new Set<string>();
+	const result = saved.rows.map(row => {
+		const groups = new Set<string>();
+		const links = row.links.map(link => {
+			const event = events.get(link.id);
+			if (!event || link.target.partId !== event.link.target.partId || link.target.messageId !== event.link.target.messageId ||
+				link.target.signature !== event.link.target.signature) return link;
+			if (event.row.group) groups.add(event.row.group);
+			return { ...link, title: link.title ?? event.link.title, kind: link.kind ?? event.link.kind,
+				...(event.link.overview && !link.kind && { overview: true }) };
+		});
+		const first = links[0]!;
+		const source = events.get(first.id)?.row;
+		const group = groups.size === 1 && source && (row.chapter === "未标明章节" ||
+			chapterKey(row.chapter) === chapterKey(source.chapter)) ? [...groups][0] : undefined;
+		// Only absorb unmodified orphan rows. V1 did not store an edit flag.
+		if (row.chapter === "未标明章节" && source?.group && group === source.group && links.every(l => l.kind) &&
+			row.title === nodes.get(first.planId ?? "")?.get(first.nodeId ?? "")) {
+			pending.add(row.id);
+			return { ...row, group, links, chapter: source.chapter, title: source.title };
+		}
+		return { ...row, group, links };
+	});
+	const destinations = new Map<string, OutlineRow>();
+	for (const row of result) if (row.group && !pending.has(row.id) && row.chapter !== "未标明章节") {
+		destinations.set(row.group, row);
+	}
+	return result.filter(row => {
+		if (!row.group || !pending.has(row.id)) return true;
+		const parent = destinations.get(row.group);
+		if (!parent) { destinations.set(row.group, row); return true; }
+		parent.links.push(...row.links);
+		return false;
+	});
+}
+
 export function accumulateOutline(saved: LearningOutline | undefined, index: LearningIndex): LearningOutline {
-	const existing = validOutline(saved) ? saved : { version: 1 as const, revision: 0, rows: [] };
-	const rows = existing.rows.slice();
-	const owners = new Map<string, number>();
-	rows.forEach((row, i) => row.links.forEach(link => owners.set(link.id, i)));
+	const existing: LearningOutline = validOutline(saved) ? saved : { version: 1, revision: 0, rows: [] };
+	const rows = upgradeRows(existing, index);
+	const owners = new Map<string, number>(), groups = new Map<string, number>();
+	rows.forEach((row, i) => {
+		row.links.forEach(link => owners.set(link.id, i));
+		if (row.group && !groups.has(row.group)) groups.set(row.group, i);
+	});
 	for (const row of index.rows) {
 		const extra = row.links.filter(link => !owners.has(link.id));
 		if (!extra.length) continue;
-		const owner = owners.get(row.id);
-		if (owner === undefined) rows.push({ ...row, links: extra });
-		else rows[owner] = { ...rows[owner]!, links: [...rows[owner]!.links, ...extra] };
+		const owner = (row.group ? groups.get(row.group) : undefined) ?? owners.get(row.id);
+		if (owner === undefined) {
+			if (row.group) groups.set(row.group, rows.length);
+			// A moved link can outlive its former row. Do not reuse its ID.
+			rows.push({ ...row, id: extra[0]!.id, links: extra });
+		} else rows[owner] = { ...rows[owner]!, links: [...rows[owner]!.links, ...extra] };
 	}
-	return { ...existing, rows };
+	const chapters = new Map(existing.chapters?.map(c => [c.target.partId, c]));
+	for (const entry of index.chapters) if (!chapters.has(entry.target.partId)) chapters.set(entry.target.partId, entry);
+	return { ...existing, navigation: 2, rows, ...(chapters.size && { chapters: [...chapters.values()] }) };
 }
 
 export function planTargets(index: LearningIndex, outline: LearningOutline, plan?: LessonPlan) {
 	const targets = new Map<string, Passage>();
 	if (!plan) return targets;
 	const links = new Map(outline.rows.flatMap(row => row.links.map(link => [link.id, link] as const)));
-	// Chronological evidence, independent of the user's directory order.
-	for (const row of index.rows) for (const event of row.links) {
-		if (event.planId !== plan.id || !event.nodeId || targets.has(event.nodeId)) continue;
-		const link = links.get(event.id);
-		if (link && resolvePassage(index, link.target)) targets.set(event.nodeId, link.target);
+	const chain = index.plans.filter(p => p.series === plan.series && p.revision <= plan.revision);
+	const since = new Map<string, number>();
+	for (const snapshot of chain) for (const n of snapshot.tree.nodes) {
+		if (!snapshot.inherited.has(n.id)) since.set(n.id, snapshot.revision);
 	}
-	for (const link of links.values()) {
-		if (link.id.startsWith("manual:") && link.planId === plan.id && link.nodeId && resolvePassage(index, link.target)) {
-			targets.set(link.nodeId, link.target);
+	const revisions = new Map(chain.map(p => [p.id, p.revision]));
+	const live = new Set(plan.tree.nodes.map(n => n.id));
+	// Chronological, independent of directory order. Never borrow future
+	// lectures for an archived snapshot or cross an intervening removal.
+	const priority = new Map<string, number>();
+	function take(link: LessonLink, manual = false) {
+		const id = link.nodeId, rev = revisions.get(link.planId ?? "");
+		if (!id || !live.has(id) || !rev || rev < (since.get(id) ?? Infinity)) return;
+		if (link.kind && link.kind !== "lesson" && link.kind !== "supplement") return;
+		const rank = manual ? 3 : link.kind === "supplement" ? 1 : 2;
+		if (rank > (priority.get(id) ?? 0) && resolvePassage(index, link.target)) {
+			targets.set(id, link.target);
+			priority.set(id, rank);
 		}
 	}
+	for (const row of index.rows) for (const event of row.links) {
+		const link = links.get(event.id);
+		if (link) take(link);
+	}
+	for (const link of links.values()) if (link.id.startsWith("manual:")) take(link, true);
 	return targets;
 }

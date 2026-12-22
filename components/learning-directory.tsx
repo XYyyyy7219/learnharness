@@ -1,8 +1,8 @@
 "use client";
 
 import { createContext, useContext, useImperativeHandle, type ReactNode, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { BookOpenText, ChevronRight, Undo2, WaypointsIcon, X } from "lucide-react";
-import { accumulateOutline, indexLearning, messageAnchorId, planTargets, resolvePassage, validOutline,
+import { BookOpenText, Undo2, WaypointsIcon, X } from "lucide-react";
+import { accumulateOutline, indexLearning, lessonLabel, lessonKinds, type LessonKind, messageAnchorId, planTargets, resolvePassage, validOutline,
 	type LearningOutline, type OutlineEdit, type OutlineRow, type LhMessage, type Passage } from "@/src/core";
 import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
 
@@ -12,7 +12,8 @@ import { Hint } from "./ui/hint";
 import { latestTree, PlanPopup, type PopupMessage } from "./plan-block";
 
 import { capture } from "./reading-position";
-import { PageLessons, TextbookChips, useTextbookNavigation, type TextbookSurface } from "./textbook-navigation";
+import { OutlineTree, kindNames } from "./outline-tree";
+import { PageLessons, useTextbookNavigation, type TextbookSurface } from "./textbook-navigation";
 import { LearningEvidencePanel } from "./learning-evidence-panel";
 import type { ReadingPosition as Stop } from "../electron/reading-position-codec.cjs";
 const chip = "lh-no-drag inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-accent";
@@ -36,6 +37,9 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 	const [archive, selectArchive] = useState<string>();
 	const plan = index.plans.find(p => p.id === archive) ?? index.activePlan;
 	const [saving, setSaving] = useState(false);
+	const [canUndo, setUndo] = useState(false);
+	const [focus, setFocus] = useState<string>();
+	const needsSave = saved?.navigation !== 2 && outline.rows.length > 0;
 	async function save(edit: OutlineEdit) {
 		if (saving) return false;
 		setSaving(true);
@@ -49,6 +53,7 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 				return false;
 			}
 			setSaved(result);
+			setUndo(["link", "place", "chapter", "move", "arrange", "merge", "save", "chronological"].includes(edit.type));
 			setNotice("");
 			return true;
 		} catch { setNotice("目录未保存，请检查连接后重试。"); return false; }
@@ -136,10 +141,12 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 		{!open && back && currentTarget && <button type="button" className={chip} aria-label="返回当前学习位置" onClick={() => arrive({ key: currentTarget.partId, offset: 16 }, "current")}>回到当前</button>}
 		{!open && notice && <span role="status" className="absolute top-full right-2 z-20 rounded border bg-background p-2 text-xs">{notice}</span>}
 	</>;
-	return { chatId, open, setOpen, toolbar, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
+	return { chatId, open, setOpen, toolbar, canUndo, focus, setFocus, needsSave, targets, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
 		messages, showAnswer: (key: string) => arrive({ key, offset: 16 }, "jump"),
 		damaged: saved !== undefined && !validOutline(saved) };
 }
+
+export type DirectoryNavigation = ReturnType<typeof useLearningNavigation>;
 
 export interface NavigationHandle {
 	planOpen: boolean;
@@ -222,21 +229,27 @@ export function DirectoryPanel() {
 export function PlanPanel() {
 	const { navigation, planOpen, messages, setPlanOpen } = useContext(NavigationContext)!;
 	return planOpen ? <PlanPopup key={navigation.plan?.id} plans={navigation.index.plans}
+		onShowOutline={teachingNode => {
+			const target = navigation.targets.get(teachingNode);
+			const link = navigation.outline.rows.flatMap(row => row.links).find(l => l.target.partId === target?.partId);
+			if (!link) return;
+			navigation.setFocus(link.id);
+			setPlanOpen(false);
+			navigation.setOpen(true);
+		}}
+		focusNode={navigation.outline.rows.flatMap(r => r.links).find(l => l.id === navigation.focus && l.planId === navigation.plan?.id)?.nodeId}
 		onSelectPlan={navigation.selectArchive} messages={messages} onClose={() => setPlanOpen(false)}
 		activePlan={navigation.plan} nodeLink={navigation.nodeLink} onFollowNode={navigation.follow} /> : null;
 }
 
-function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof useLearningNavigation> }) {
+function LearningDirectory({ navigation: nav }: { navigation: DirectoryNavigation }) {
+	const { setPlanOpen } = useContext(NavigationContext)!;
+	const [editorLink, setEditorLink] = useState<string>();
 	const [editing, setEditing] = useState<OutlineRow | "new">();
 	const [manage, setManage] = useState(false);
 	const [evidence, setEvidence] = useState(false);
 	if (evidence && nav.messages) return <LearningEvidencePanel messages={nav.messages} nav={nav} back={() => setEvidence(false)} />;
-	const chapters = new Map<string, OutlineRow[]>();
-	for (const row of nav.outline.rows) {
-		if (!chapters.has(row.chapter)) chapters.set(row.chapter, []);
-		chapters.get(row.chapter)!.push(row);
-	}
-	return <aside aria-label="学习目录" className="absolute inset-y-0 left-0 z-20 flex w-72 max-w-full flex-col border-r bg-background shadow-lg"
+	return <aside aria-label="学习目录" className="absolute inset-y-0 left-0 z-20 flex w-[22rem] max-w-full flex-col border-r bg-background shadow-lg"
 		onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); nav.setOpen(false); } }}>
 		<header className="flex items-center justify-between px-4 py-3">
 			<h2 className="text-sm font-semibold">{nav.textbook.source ? "本页讲解" : "学习目录"}</h2>
@@ -252,36 +265,10 @@ function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof 
 		<div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 text-sm">
 			{nav.damaged && <p role="alert">目录数据异常，仅显示可核实的记录。</p>}
 			{nav.textbook.source ? <PageLessons source={nav.textbook.source} outline={nav.outline} index={nav.index} actions={nav} back={nav.textbook.clear} />
-				: editing ? <OutlineEditor nav={nav} row={editing === "new" ? undefined : editing} close={() => setEditing(undefined)} /> : <>
-			{!chapters.size && <p className="p-2 text-muted-foreground">尚未找到能准确关联的讲解。旧会话可手动补建。</p>}
-			{Array.from(chapters, ([chapter, rows]) => <details open key={chapter} className="group">
-				<summary className="flex cursor-pointer list-none items-center gap-1 rounded p-2 font-medium hover:bg-accent">
-					<ChevronRight className="size-4 group-open:rotate-90" />{chapter}
-				</summary>
-				{rows.map((row, ordinal) => {
-					const current = row.links.some(link => link.id === nav.index.current);
-					return <div key={row.id} className="ml-4 border-l pl-1">
-						{row.links.map((link, i) => {
-							const valid = resolvePassage(nav.index, link.target);
-							return <div key={link.id}><button type="button" disabled={!valid} aria-current={link.id === nav.index.current ? "step" : undefined}
-								className="block w-full rounded px-2 py-2 text-left break-words hover:bg-accent disabled:text-muted-foreground aria-[current=step]:bg-primary/10 aria-[current=step]:text-primary"
-								onClick={() => nav.go(link.target)}>
-								{i ? "↳ 讲解 " + (i + 1) : row.title}
-								{current && link.id === nav.index.current && <span className="ml-2 rounded border border-primary/30 px-1 text-xs font-medium text-primary">当前</span>}
-								{!valid && <span className="ml-2 text-xs">待修复</span>}
-							</button>
-							<TextbookChips rowId={row.id} link={link} text={valid?.text} manage={manage} actions={nav} show={nav.textbook.show} />
-							</div>;
-						})}
-						{manage && <div className="flex justify-end text-muted-foreground">
-							<button className={action} disabled={nav.saving || !ordinal} onClick={() => nav.save({ type: "move", id: row.id, by: -1 })}>上移</button>
-							<button className={action} disabled={nav.saving || ordinal === rows.length - 1} onClick={() => nav.save({ type: "move", id: row.id, by: 1 })}>下移</button>
-							<button className={action} onClick={() => setEditing(row)}>修改</button>
-						</div>}
-					</div>;
-				})}
-			</details>)}
-			</> }
+				: editing ? <OutlineEditor nav={nav} row={editing === "new" ? undefined : editing} initialLink={editorLink}
+					close={() => { setEditing(undefined); setEditorLink(undefined); }} />
+				: <OutlineTree nav={nav} manage={manage} edit={(row, id) => { setEditorLink(id); setEditing(row); }}
+					showPlan={link => { nav.selectArchive(link.planId); nav.setFocus(link.id); nav.setOpen(false); setPlanOpen(true); }} />}
 		</div>
 		{nav.notice && <p role="status" className="p-2 text-xs">{nav.notice}</p>}
 		<footer className="flex flex-wrap justify-between border-t p-2">{nav.controls}</footer>
@@ -289,10 +276,11 @@ function LearningDirectory({ navigation: nav }: { navigation: ReturnType<typeof 
 }
 
 
-function OutlineEditor({ nav, row, close }: { nav: ReturnType<typeof useLearningNavigation>; row?: OutlineRow; close: () => void }) {
+function OutlineEditor({ nav, row, initialLink, close }: { initialLink?: string; nav: ReturnType<typeof useLearningNavigation>; row?: OutlineRow; close: () => void }) {
 	const [title, setTitle] = useState(row?.title ?? "");
 	const [chapter, setChapter] = useState(row?.chapter ?? "");
-	const [linkId, setLinkId] = useState(row?.links[0]?.id);
+	const [linkId, setLinkId] = useState(initialLink ?? row?.links[0]?.id);
+	const [kind, setKind] = useState<LessonKind>("lesson");
 	const [selected, select] = useState<Passage>();
 	const [query, search] = useState("");
 	const [merge, setMerge] = useState("");
@@ -307,7 +295,7 @@ function OutlineEditor({ nav, row, close }: { nav: ReturnType<typeof useLearning
 		const binding = nodes.find(n => JSON.stringify([n.planId, n.nodeId]) === node);
 		const ok = await nav.save(merge && row ? { type: "merge", id: row.id, into: merge } : {
 			type: "save", id: row?.id, chapter, title, linkId, partId: selected?.partId, signature: selected?.signature,
-			planId: binding?.planId, nodeId: binding?.nodeId,
+			planId: binding?.planId, nodeId: binding?.nodeId, kind,
 		});
 		if (ok) close();
 	}
@@ -322,6 +310,7 @@ function OutlineEditor({ nav, row, close }: { nav: ReturnType<typeof useLearning
 			<label className="block">所属章节<input className={field} list="outline-chapters" value={chapter} maxLength={160} onChange={e => setChapter(e.target.value)} /></label>
 			<datalist id="outline-chapters">{Array.from(new Set(nav.outline.rows.map(r => r.chapter)), name => <option key={name}>{name}</option>)}</datalist>
 			<label className="block">小节标题<input className={field} value={title} maxLength={300} onChange={e => setTitle(e.target.value)} /></label>
+			{!row && <label className="block">入口类型<select value={kind} className={field} onChange={e => setKind(e.target.value as LessonKind)}>{lessonKinds.map(k => <option key={k} value={k}>{kindNames[k]}</option>)}</select></label>}
 			{!row && !!nodes.length && <label className="block">关联计划节点（可选）
 				<select className={field} value={node} onChange={e => setNode(e.target.value)}>
 					<option value="">仅补建目录</option>
@@ -329,7 +318,7 @@ function OutlineEditor({ nav, row, close }: { nav: ReturnType<typeof useLearning
 				</select>
 			</label>}
 			{row && row.links.length > 1 && <select aria-label="修改讲解入口" value={linkId} onChange={e => { setLinkId(e.target.value); select(undefined); }} className={field}>
-				{row.links.map((link, i) => <option key={link.id} value={link.id}>讲解 {i + 1}</option>)}
+				{row.links.map(link => <option key={link.id} value={link.id}>{lessonLabel(row, link)}</option>)}
 			</select>}
 			<p className="line-clamp-3 break-words text-muted-foreground">{selectedText ? "关联讲解 · " + selectedText.slice(0, 120) : "请选择原始讲解"}</p>
 			<label className="block">定位原文<input className={field} value={query} placeholder="输入原文片段筛选" onChange={e => search(e.target.value)} /></label>

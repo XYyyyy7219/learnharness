@@ -1,4 +1,5 @@
 import { answerReadingKey, passageSignature, resolvePassage, type LearningIndex, type LearningOutline, type LessonLink, type Passage } from "./learning-navigation.ts";
+import { isLecture } from "./navigation-structure.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 import { readPluginQuestionMessageAnnotation } from "./plugin-questions.ts";
@@ -149,8 +150,9 @@ export function learningEvidence(messages: readonly LhMessage[], index: Learning
 		checks.set(a.lessonId, items);
 	}
 	const covered = new Map<string, Set<string>>();
-	const sections = outline.rows.map(row => {
-		const sources = row.links.filter(link => resolvePassage(index, link.target));
+	const sections = outline.rows.filter(row => row.links.some(l => l.kind !== "chapter-plan")).map(row => {
+		const valid = row.links.filter(link => resolvePassage(index, link.target));
+		const sources = valid.filter(isLecture);
 		for (const link of sources) if (link.planId && link.nodeId) {
 			const nodes = covered.get(link.planId) ?? new Set<string>();
 			nodes.add(link.nodeId);
@@ -161,9 +163,15 @@ export function learningEvidence(messages: readonly LhMessage[], index: Learning
 			const answer = candidate?.selectable && candidate.signature() === note.signature ? candidate : undefined;
 			return { note, link, answer };
 		}));
-		return { row, sources, notes, feedback: sources.flatMap(link => feedback.get(link.id) ?? []),
-			checks: sources.flatMap(link => checks.get(link.id) ?? []) };
+		return { row, sources, notes, feedback: valid.flatMap(link => feedback.get(link.id) ?? []),
+			checks: valid.flatMap(link => checks.get(link.id) ?? []) };
 	});
-	const plans = index.plans.map(plan => ({ plan, gaps: plan.tree.nodes.filter(n => !covered.get(plan.id)?.has(n.id)) }));
+	const plans = index.plans.map(plan => {
+		const previous = index.plans.find(p => p.series === plan.series && p.revision + 1 === plan.revision);
+		const nodes = covered.get(plan.id) ?? new Set<string>();
+		if (previous) for (const n of plan.inherited) if (covered.get(previous.id)?.has(n)) nodes.add(n);
+		covered.set(plan.id, nodes);
+		return { plan, gaps: plan.tree.nodes.filter(n => !nodes.has(n.id)) };
+	});
 	return { sections, plans, answers };
 }

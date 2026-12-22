@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, X } from "lucide-react";
-import { evidenceAxes, evidenceSupport, learningEvidence, type EvidenceAnswer, type EvidenceAxis,
+import { evidenceAxes, evidenceSupport, learningEvidence, lessonLabel, type EvidenceAnswer, type EvidenceAxis,
 	type EvidenceNote, type LearningIndex, type LearningOutline, type LessonLink, type LhMessage, type OutlineEdit, type Passage } from "@/src/core";
 
 type Report = ReturnType<typeof learningEvidence>;
@@ -167,8 +167,8 @@ function Detail({ section, report, nav }: { section: Section; report: Report; na
 	return <div className="space-y-3">
 		<div><div className={meta}>{section.row.chapter}</div><h3 className="text-base font-semibold">{section.row.title}</h3>
 			<div className="mt-1 flex flex-wrap gap-1">
-				{section.sources.map((link, i) => <button type="button" className={simple + " border"} key={link.id} onClick={() => nav.go(link.target)}>
-					原讲解{section.sources.length > 1 ? " " + (i + 1) : ""} ↗</button>)}
+				{section.sources.map(link => <button type="button" className={simple + " border"} key={link.id} onClick={() => nav.go(link.target)}>
+					{section.sources.length > 1 ? lessonLabel(section.row, link) : "原讲解"} ↗</button>)}
 				{!section.sources.length && <p className={meta}>原讲解缺失，请从目录修复。</p>}
 			</div>
 		</div>

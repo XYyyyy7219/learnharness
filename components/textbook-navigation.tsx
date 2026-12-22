@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { resolvePassage, sameTextbookPage, textbookPage, textbookPages, type TextbookPage,
+import { lessonLabel, resolvePassage, sameTextbookPage, textbookPage, textbookPages, type TextbookPage,
 	type LearningIndex, type LearningOutline, type LessonLink, type OutlineEdit, type Passage } from "@/src/core";
 
 const readerSelector = '[data-session-plugin-panel-expanded][data-plugin-shortcut-owner="pdf-reader"] .pdf-reader';
@@ -119,9 +119,10 @@ export function PageLessons({ source, outline, index, actions, back }: {
 	const [choosing, setChoosing] = useState(false);
 	const [query, setQuery] = useState("");
 	const [limit, setLimit] = useState(40);
-	const entries = useMemo(() => outline.rows.flatMap(row => row.links.map((link, i) => {
+	const entries = useMemo(() => outline.rows.flatMap(row => row.links.map(link => {
 		const passage = resolvePassage(index, link.target);
-		const title = row.title + (i ? " · 讲解 " + (i + 1) : "");
+		const label = lessonLabel(row, link);
+		const title = row.title + (label !== row.title ? " · " + label : "");
 		const snippet = passage?.text.slice(0, 300).replace(/^\s*#{1,6}\s+[^\n]*\n+/, "").trim().slice(0, 120);
 		return { id: row.id, link, title, chapter: row.chapter, passage, snippet, pages: textbookPages(link, passage?.text) };
 	})), [outline, index]);

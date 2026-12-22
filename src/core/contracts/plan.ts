@@ -126,6 +126,8 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
  */
 export interface PlanToolResult {
 	ok: boolean;
+	chapter?: string;
+	change?: "new" | "revise";
 	error?: string;
 	/** The saved tree — SUCCESS results only (owner, context diet
 	 *  2026-10-09): this is the record/UI-facing `details` value. The

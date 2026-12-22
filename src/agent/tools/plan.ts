@@ -5,6 +5,7 @@ import type { PlanToolResult, PlanTree } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { createTree, PlanTreeError } from "../../core/plan-tree.ts";
 import { parseMermaidPlan } from "./mermaid-plan.ts";
+import { lessonKinds, type PlanLocation } from "../../core/navigation-structure.ts";
 
 /** The binding-id reminder riding plan_init's slim content (owner,
  *  2026-10-09): plan_init is the exact moment the node ids become
@@ -58,7 +59,18 @@ const planInitInput = Type.Object({
 	}),
 });
 
-const positionInput = Type.Object({ nodeId: Type.String({ minLength: 1 }) });
+const heading = (description: string) => Type.Optional(Type.String({ minLength: 1, maxLength: 160, pattern: "^[^\\r\\n]+$", description }));
+const chapter = heading("Stable textbook chapter, e.g. 第1章. Omit if unknown.");
+const textbookPlan = Type.Object({
+	...planInitInput.properties, chapter,
+	change: Type.Optional(Type.Union([Type.Literal("new"), Type.Literal("revise")])),
+});
+const positionInput = Type.Object({
+	nodeId: Type.String({ minLength: 1 }), chapter,
+	section: heading("Stable section number and name, e.g. §3 卢瑟福散射公式. Omit on chapter-plan."),
+	kind: Type.Optional(Type.String({ enum: [...lessonKinds], pattern: "^(" + lessonKinds.join("|") + ")$" })),
+	title: heading("Short title of this particular visible passage, not a sequence number."),
+});
 
 export function planTools(ctx: PlanToolContext, textbook = false): Record<string, AgentTool<any>> {
 	return {
@@ -66,13 +78,14 @@ export function planTools(ctx: PlanToolContext, textbook = false): Record<string
 			lesson_position: {
 				name: "lesson_position",
 				label: "Lesson position",
-				description: "Move the reading position to an existing plan node when teaching reaches it. This records location only, without assessing the learner.",
+				description: "Before each textbook plan or teaching unit, identify its existing node, chapter, section, kind and title. Follow immediately with that visible passage. No assessment or extra question.",
 				parameters: positionInput,
 				executionMode: "sequential" as const,
-				execute: serverExecute("lesson_position", positionInput, async ({ nodeId }) => {
+				execute: serverExecute("lesson_position", positionInput, async ({ nodeId, chapter, section, title, kind }) => {
 					const tree = ctx.chatStore.getChat(ctx.chatId)?.tree;
 					if (!tree?.nodes.some(node => node.id === nodeId)) return { ok: false, error: "Choose an existing nodeId from the current plan." };
-					return { ok: true, nodeId };
+					return { ok: true, nodeId, ...(chapter && { chapter }), ...(section && { section }),
+						...(kind && { kind }), ...(title && { title }) };
 				}),
 			},
 		} : {}),
@@ -80,14 +93,16 @@ export function planTools(ctx: PlanToolContext, textbook = false): Record<string
 			name: "plan_init",
 			label: "plan_init",
 			description: textbook
-				? "Set or revise this session's textbook map using mermaid. Keep stable node ids. Use lesson_position to locate the current material independently of questions."
+				? "Submit the verified chapter map (change=new), or update its structure (change=revise). Keep stable node ids. Ordinary progress, questions and supplements only need lesson_position."
 				: "Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
 				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong (the new block replaces the old tree). " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
 				"`-->` edges meaning 'from must be understood before to' (chains fine). 5–15 nodes: a map, not a syllabus — one reasoning step per node, compress. " +
 				"Every check you fire names the node it assesses via `nodeId`; where the lesson stands derives from those tags.",
-			parameters: planInitInput,
-			execute: serverExecute("plan_init", planInitInput, async ({ mermaid }) => {
+			parameters: textbook ? textbookPlan : planInitInput,
+			execute: serverExecute("plan_init", textbook ? textbookPlan : planInitInput, async input => {
+				const { mermaid } = input;
+				const { chapter, change } = input as PlanLocation;
 				const { chatId, chatStore } = ctx;
 				const record = chatStore.getChat(chatId);
 				if (!record) return { ok: false, error: `Chat not found: ${chatId}` };
@@ -114,7 +129,7 @@ export function planTools(ctx: PlanToolContext, textbook = false): Record<string
 							nodeIds: next.nodes.map((n) => n.id),
 							reminder: PLAN_NODE_IDS_REMINDER,
 						}),
-						details: { ok: true, tree: next },
+						details: { ok: true, tree: next, ...(textbook && chapter && { chapter }), ...(textbook && change && { change }) },
 					};
 				} catch (err) {
 					if (err instanceof PlanTreeError) return { ok: false, error: err.message };

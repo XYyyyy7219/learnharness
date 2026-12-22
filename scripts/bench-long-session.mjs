@@ -57,7 +57,9 @@ const sessions = (sizes.length ? sizes.map(Number) : [1000, 3000, 5000]).map(siz
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(LH_|ELECTRON_RUN_AS_NODE|OPENAI_|ANTHROPIC_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)/i.test(key)));
 env.LH_UPDATE_FEED = "http://127.0.0.1:1/";
-const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], { cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
+const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0",
+	"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-features=CalculateNativeWinOcclusion"],
+	{ cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
 const exit = once(child, "exit");
 let browser, page;
 const wait = async fn => {
@@ -72,8 +74,9 @@ try {
 		const port = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
 		return (await fetch("http://127.0.0.1:" + port + "/json/version").then(r => r.json())).webSocketDebuggerUrl;
 	});
-	browser = await connect({ browserWSEndpoint: endpoint, defaultViewport: null });
+	browser = await connect({ browserWSEndpoint: endpoint, defaultViewport: null, protocolTimeout: 45000 });
 	page = await wait(async () => (await browser.pages()).find(p => p.url().startsWith("http://127.0.0.1:")));
+	await page.bringToFront();
 	const writes = [], errors = [];
 	page.on("pageerror", error => errors.push(error.message.slice(0, 200)));
 	page.on("request", req => {
@@ -227,13 +230,16 @@ try {
 		}
 		row.jumpMs = await timed(async () => {
 			await page.click(dir);
-			await page.waitForSelector('aside[aria-label="学习目录"] details');
-			await page.evaluate(() => Array.from(document.querySelectorAll("aside button")).find(b => b.textContent.trim() === "9.1 基本原理").click());
+			await page.waitForSelector('[data-testid="outline-row"]');
+			await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="outline-row"]'))
+				.find(row => row.querySelector('[data-testid="section-title"]').textContent.trim() === "9.1 基本原理")
+				.querySelector('[data-testid="lesson-title"]').click());
 			await page.waitForSelector('[data-reading-key="origin-t0"].lh-source-highlight .lh-prose');
 		});
 		await delay(800);
 		const origin = await page.$eval('[data-reading-key="origin-t0"]', el => el.getBoundingClientRect().top);
 		assert(origin > 0 && origin < 320, "Directory target top " + origin);
+		console.log("jump", size, row.jumpMs, origin);
 		await page.click('button[aria-label="PDF 阅读器"]');
 		const panel = "[data-session-plugin-panel] .pdf-reader";
 		const input = await page.waitForSelector(panel + ' input[type="file"]');

@@ -610,7 +610,9 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePlan, plans, onSelectPlan }: {
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePlan, plans, onSelectPlan, focusNode, onShowOutline }: {
+	focusNode?: string;
+	onShowOutline?: (id: string) => void;
 	messages: readonly PopupMessage[];
 	activePlan?: import("@/src/core").LessonPlan;
 	plans?: import("@/src/core").LessonPlan[];
@@ -742,6 +744,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 		setPanning(false);
 		e.currentTarget.classList.remove("cursor-grabbing");
 	};
+	const [toOutline, setToOutline] = useState(false);
 	const clickNode = (href: string, e: React.MouseEvent<Element>) => {
 		// Keyboard activation has no click count and is never part of a drag.
 		if (e.detail !== 0 && draggedLinkRef.current === e.currentTarget) {
@@ -751,7 +754,10 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 		}
 		if (!onFollowNode || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		e.preventDefault();
-		onFollowNode(href);
+		if (toOutline && onShowOutline) {
+			const chosen = tree?.nodes.find(n => nodeLink?.(n.id)?.href === href);
+			if (chosen) onShowOutline(chosen.id);
+		} else onFollowNode(href);
 	};
 	const stepZoom = (factor: number) => {
 		userAdjustedRef.current = true;
@@ -764,16 +770,42 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 	};
 
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
+	const snapshots = new Map<string, NonNullable<typeof plans>>();
+	for (const p of plans ?? []) {
+		if (!snapshots.has(p.series)) snapshots.set(p.series, []);
+		snapshots.get(p.series)!.push(p);
+	}
+	const previous = activePlan && snapshots.get(activePlan.series)?.[activePlan.revision - 2];
+	const priorNodes = new Map(previous?.tree.nodes.map(n => [n.id,n.title]));
+	const changes = previous && activePlan ? [
+		...activePlan.tree.nodes.filter(n => priorNodes.get(n.id) !== n.title).map(n => (priorNodes.has(n.id) ? "改名 · " : "新增 · ") + n.title),
+		...previous.tree.nodes.filter(n => !activePlan.tree.nodes.some(node => n.id === node.id)).map(n => "移除 · " + n.title),
+		...(JSON.stringify(previous.tree.edges) !== JSON.stringify(activePlan.tree.edges) ? ["先修关系已更新"] : []),
+	] : [];
 
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
 		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
 			role="region" aria-label="完整计划"
 			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="关闭" binding="escape" side="left">{button}</Hint> }}>
-			{plans && plans.length > 1 && <select aria-label="切换计划" className="absolute top-3 left-3 z-10 max-w-[70%] rounded-md border bg-background px-3 py-1.5 text-sm"
-				value={activePlan?.id} onChange={e => onSelectPlan?.(e.target.value === plans.at(-1)?.id ? undefined : e.target.value)}>
-				{plans.map((p, i) => <option key={p.id} value={p.id}>{i === plans.length - 1 ? "当前计划" : "历史计划 " + (i + 1)} · {p.tree.nodes[0]?.title}</option>).reverse()}
-			</select>}
+			{plans && plans.length > 0 && <div className="absolute left-3 top-3 z-10 flex max-w-[80%] flex-wrap items-start gap-1 text-xs">
+				{plans.length > 1 && <select aria-label="切换计划" className="max-w-full rounded-md border bg-background px-2 py-1.5"
+					value={activePlan?.id} onChange={e => onSelectPlan?.(e.target.value === plans.at(-1)?.id ? undefined : e.target.value)}>
+					{[...snapshots.values()].reverse().map(group => <optgroup key={group[0]!.id}
+						label={(group[0]!.chapter ?? "学习计划") + (group.length > 1 ? " · 共 " + group.length + " 版" : "")}>
+						{group.slice().reverse().map(p => <option key={p.id} value={p.id}>
+							{p === plans.at(-1) ? "当前计划" : p === group.at(-1) ? "历史计划" : "历史修订"} · {p.chapter ?? p.tree.nodes[0]?.title} · v{p.revision}
+						</option>)}
+					</optgroup>)}
+				</select>}
+				{previous && <details className="rounded-md border bg-background px-2 py-1.5">
+					<summary className="cursor-pointer">本次修订</summary>
+					<div className="max-h-52 max-w-60 space-y-1 overflow-auto pt-2">{changes.length
+						? changes.map((line,i) => <p key={i}>{line}</p>) : "节点和先修关系未变"}</div>
+				</details>}
+				{onShowOutline && <button className="rounded-md border bg-background px-2 py-1.5 aria-pressed:text-primary"
+					aria-pressed={toOutline} onClick={() => setToOutline(!toOutline)}>{toOutline ? "点选节点定位目录 · 取消" : "在目录中显示"}</button>}
+			</div>}
 			<div
 				ref={viewportRef}
 				data-plan-viewport=""
@@ -809,7 +841,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 								nodes={tree.nodes}
 								edges={tree.edges}
 								statusOf={statusOf}
-								glowId={statuses?.current ?? null}
+								glowId={focusNode ?? statuses?.current ?? null}
 								markerId={markerId}
 								pad={POPUP_PAD}
 								nodeLink={nodeLink}

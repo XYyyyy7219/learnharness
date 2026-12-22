@@ -88,7 +88,9 @@ const until = async fn => {
 };
 const textbook = evidence || process.env.LH_TEXTBOOK_TEST === "1";
 for (let round = 0; round < (textbook ? 3 : 2); round++) {
-	const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], { cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
+	const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0",
+		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-features=CalculateNativeWinOcclusion"],
+		{ cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
 	const exit = once(child, "exit");
 	let browser, page;
 	try {
@@ -96,8 +98,9 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 			const port = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
 			return (await fetch("http://127.0.0.1:" + port + "/json/version").then(r => r.json())).webSocketDebuggerUrl;
 		});
-		browser = await connect({ browserWSEndpoint: endpoint, defaultViewport: null });
+		browser = await connect({ browserWSEndpoint: endpoint, defaultViewport: null, protocolTimeout: 45000 });
 		page = await until(async () => (await browser.pages()).find(p => p.url().startsWith("http://127.0.0.1:")));
+		await page.bringToFront();
 		page.on("pageerror", e => console.log("Renderer", e.message.slice(0, 240)));
 		const writes = [];
 		page.on("request", req => {
@@ -217,7 +220,11 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 			await shot("08-restart");
 		}
 		await click(dir);
-		await timed("outline", () => page.waitForSelector('aside[aria-label="学习目录"] details'));
+		await timed("outline", () => page.waitForSelector('aside[aria-label="学习目录"] [data-testid="outline-row"]'));
+		const lecture = title => page.evaluate(t => {
+			const row = Array.from(document.querySelectorAll('[data-testid="outline-row"]')).find(r => r.querySelector('[data-testid="section-title"]').textContent.trim() === t);
+			row.querySelector('[data-testid="lesson-title"]').click();
+		},title);
 		if (round === 0) {
 			await shot("01-outline");
 			// Simulate the anchor arriving later than its session record.
@@ -226,11 +233,11 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 				link.removeAttribute("data-reading-key");
 				setTimeout(() => link.setAttribute("data-reading-key", "nine-t0"), 400);
 			});
-			await button("9.1 基本原理");
+			await lecture("9.1 基本原理");
 			await land("nine");
 			await shot("02-history");
 			await click(dir);
-			await button("9.2 时空度量的相对性");
+			await lecture("9.2 时空度量的相对性");
 			await land("interval");
 			await click('[aria-label="返回跳转前位置"]');
 			await land("nine");
@@ -241,7 +248,7 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 			console.log("Back to initial reading position", restored);
 			assert(restored && !["nine-t0", "interval-t0", "ten-t0"].includes(restored));
 			await click(dir);
-			await button("9.2 时空度量的相对性");
+			await lecture("9.2 时空度量的相对性");
 			await land("interval");
 			await click('[aria-label="返回当前学习位置"]');
 			await land("ten");
@@ -263,7 +270,7 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 			console.log("Edit persisted, restarting");
 		} else {
 			const saved = fs.readFileSync(file,"utf8");
-			await button("9.1 两条基本原理");
+			await lecture("9.1 两条基本原理");
 			await land("nine");
 			await click(map);
 			await page.waitForSelector(node);
@@ -292,7 +299,7 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 			await page.waitForSelector(dir);
 			await delay(1500);
 			await click(dir);
-			await button("9.1 两条基本原理");
+			await lecture("9.1 两条基本原理");
 			await land("nine");
 			assert.deepEqual(writes, []);
 			await click('button[aria-label="PDF 阅读器"]');

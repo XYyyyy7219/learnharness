@@ -19,7 +19,7 @@ import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
-import { indexLearning, accumulateOutline, validOutline } from "../core/learning-navigation.ts";
+import { indexLearning, accumulateOutline, validOutline, type LearningOutline } from "../core/learning-navigation.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -261,7 +261,7 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 		try {
 			const previous = record.learningOutline ?? accumulateOutline(undefined, indexLearning(record.messages));
 			const next = accumulateOutline(previous, indexLearning(messages));
-			if (next.rows.length) record.learningOutline = next;
+			if (next.rows.length || next.chapters?.length) record.learningOutline = next;
 		} catch (error) {
 			console.warn("[learning-outline] preserved previous index", error instanceof Error ? error.name : "invalid history");
 		}
@@ -420,6 +420,10 @@ function saveSideAntigravityResume(id: string, thread: SideChatThread, expected:
 	writeChat(record, true);
 }
 
+// One local undo per recently edited chat. Never accept a client snapshot.
+// A newly arrived teaching event changes the digest even at the same revision.
+const undoOutline = new Map<string, { before: LearningOutline; digest: string }>();
+const layoutDigest = (o: LearningOutline) => createHash("sha256").update(JSON.stringify(o)).digest("hex");
 export function updateLearningOutline(id: string, revision: number, edit: OutlineEdit) {
 	const record = getStoredChat(id);
 	if (!record || record.id !== id || record.kind === "practice") return;
@@ -427,10 +431,18 @@ export function updateLearningOutline(id: string, revision: number, edit: Outlin
 	const index = indexLearning(record.messages);
 	const outline = accumulateOutline(record.learningOutline, index);
 	if (outline.revision !== revision) return;
-	const next = editOutline(outline, index, edit, "manual:" + randomUUID(), record.messages);
-	if (!next) return;
+	const undo = undoOutline.get(id);
+	const next = edit.type === "undo"
+		? undo && undo.digest === layoutDigest(outline) ? { ...undo.before, revision: revision + 1 } : undefined
+		: editOutline(outline, index, edit, "manual:" + randomUUID(), record.messages);
+	if (!next || !validOutline(next)) return;
 	record.learningOutline = next;
 	writeChat(record, true);
+	undoOutline.delete(id);
+	if (["save", "move", "merge", "link", "arrange", "chapter", "place", "chronological"].includes(edit.type)) {
+		if (undoOutline.size >= 8) undoOutline.delete(undoOutline.keys().next().value!);
+		undoOutline.set(id, { before: outline, digest: layoutDigest(next) });
+	}
 	return next;
 }
 

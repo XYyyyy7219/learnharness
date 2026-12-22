@@ -101,8 +101,8 @@ test("manual links remain distinct across axes, revisions, plan changes and merg
 	assert.equal(updateLearningOutline(chat.id, 0, { ...edit, note: { ...note, answerId: "summary" } }), undefined);
 	assert.ok(updateLearningOutline(chat.id, 0, edit));
 	assert.equal(updateLearningOutline(chat.id, 0, edit), undefined);
-	assert.ok(updateLearningOutline(chat.id, 1, { ...edit, note: { ...note, support: "提示后完成" } }));
-	assert.ok(updateLearningOutline(chat.id, 2, { ...edit, note: { ...note, axis: "A" } }));
+	assert.ok(updateLearningOutline(chat.id, 1, { ...edit, note: { ...note, support: "提示后完成" as const } }));
+	assert.ok(updateLearningOutline(chat.id, 2, { ...edit, note: { ...note, axis: "A" as const } }));
 	const merged = updateLearningOutline(chat.id, 3, { type: "merge", id: one!.id, into: two!.id })!;
 	assert.deepEqual(chatStore.getChat(chat.id), { ...original, learningOutline: merged });
 	assert.deepEqual(learningEvidence(messages, index, merged).sections[0]!.notes.map(n => n.answer?.key), ["user:step", "user:step"]);

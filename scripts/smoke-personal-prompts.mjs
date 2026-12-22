@@ -55,8 +55,11 @@ function reply(body, choice, res) {
 }
 function teacherReply(messages) {
 	const called = name => messages.some(m => m.tool_calls?.some(call => call.function?.name === name));
-	if (!called("plan_init")) return { tool: "plan_init", args: { mermaid: "graph TD\nvelocity[速度] --> distance[位移]" } };
-	if (personalByDefault && step === "teach" && !called("lesson_position")) return { tool: "lesson_position", args: { nodeId: "velocity" } };
+	const navigation = !!process.env.LH_EXPECT_NAV_V2;
+	if (!called("plan_init")) return { tool: "plan_init", args: { mermaid: "graph TD\nvelocity[速度] --> distance[位移]",
+		...(navigation && {chapter:"第1章",change:"new"}) } };
+	if (personalByDefault && step === "teach" && !called("lesson_position")) return { tool: "lesson_position", args: { nodeId: "velocity",
+		...(navigation && {chapter:"第1章",section:"§1 运动",title:"速度",kind:"lesson"}) } };
 	if (step === "assessment") return { text: "A 概念理解：最高点速度为零。B 独立推导：待测。C 解题应用：待测。" };
 	if (step === "paper") return { text: "章末模拟卷\n第 1 题｜AI 原创题｜5 分\n推导匀加速位移。条件 2 分，推理 3 分。" };
 	if (step === "partial") return { text: "已收到第一部分。" };
@@ -107,11 +110,17 @@ const mock = http.createServer(async (req, res) => {
 			if (role === "prober") assert.match(descriptions.probe_done.description, /direct teaching request is sufficient/);
 			if (role === "teacher") {
 				assert.ok(names.includes("lesson_position"));
+				if (process.env.LH_EXPECT_NAV_V2) {
+					assert.match(system, /教材教学 V2\.3/);
+					assert.match(JSON.stringify(descriptions.lesson_position.parameters), /section-plan/);
+					assert.match(JSON.stringify(descriptions.plan_init.parameters), /revise/);
+				}
 				assert.match(system, /讲完一个完整阶段就可以停下来/);
 				assert.match(system, /A 概念理解、B 独立推导、C 解题应用/);
 				assert.match(system, /明确整卷提交后才按原标准集中批改/);
 			}
 			if (role === "practice") {
+				if (process.env.LH_EXPECT_NAV_V2) assert.doesNotMatch(system, /教材教学 V2\.3/);
 				assert.match(system, /H1 .*H2 .*H3 .*H4 /);
 				assert.match(descriptions.conclude.description, /agrees to close/);
 				assert.match(JSON.stringify(descriptions.conclude.parameters), /"H1"/);
@@ -237,7 +246,13 @@ try {
 		assert.ok(lesson.messages.some(m => m.role === "toolResult" && m.toolName === "probe_done" && m.details?.ok === true));
 		if (["0.9.1", "0.9.2", "0.9.3", "0.9.4"].includes(edition)) {
 			const first = lesson.learningOutline.rows[0];
-			assert.equal(first.title, "速度");
+			assert.equal(first.title, process.env.LH_EXPECT_NAV_V2 ? "§1 运动" : "速度");
+			if (process.env.LH_EXPECT_NAV_V2) {
+				assert.equal(first.chapter, "第1章");
+				assert.equal(first.links[0].title, "速度");
+				assert.equal(first.links[0].kind, "lesson");
+				assert.ok(lesson.messages.some(m => m.toolName === "plan_init" && m.details?.change === "new"));
+			}
 			assert.equal(first.links[0].nodeId, "velocity");
 			assert.ok(lesson.messages.some(m => m.id === first.links[0].target.messageId && m.role === "assistant"));
 		}
