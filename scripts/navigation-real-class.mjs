@@ -58,6 +58,10 @@ const steps={
 	plan:["chapter",first+" 我已预习，会代数和单位换算，知道位置有正负，想沿教材系统学习整章，重点是独立推导和算例。现在先给我第一章的学习计划和第一节的详细学习计划，只定计划，不开讲。后续回答请简明。"],
 	one:["chapter","沿原计划直接开始 §1，讲完整个短节，暂跳过测评。"],
 	two:["chapter","进入 §2，直接讲完这一节，暂跳过测评。"],
+	// 12.02 has its own history. Neither turn asks for a plan, a particular
+	// response format or special handling of the next section.
+	naturalSetup:["natural",first+" 我会代数和单位换算，已经学完第一节，想按照这本教材系统学习第一章。请直接讲完第二节，暂时跳过这节的测评，到第二节末就停下。"],
+	naturalThree:["natural","开始学习第三节"],
 	three:["chapter","开始学习第三节。先给本节学习计划，这次只到计划。"],
 	resume:["chapter","继续。"],
 	formula:["chapter","插问一下，为什么 Δt 为正，Δx 却能是负的？只解释这个疑问。"],
@@ -72,6 +76,35 @@ const steps={
 	unknown:["unknown","我已学过直线运动，想按自编教材《摆实验》的第四章学习，手上只知道章节名“测周期”，无目录、原文或页码。这是一份未公开的合成教材。请说明能核实的范围，不要去查外部资料。"],
 };
 assert.ok(inspect||cases.every(k=>Object.hasOwn(steps,k)));
+function verifyNaturalTurn(messages,idx,outline){
+	const users=messages.filter(m=>m.role==="user");
+	assert.deepEqual(users.map(m=>typeof m.content==="string"?m.content:
+		m.content.filter(c=>c.type==="text").map(c=>c.text).join("")),[steps.naturalSetup[1],"开始学习第三节"]);
+	const start=messages.indexOf(users[1]);
+	const prior=indexLearning(messages.slice(0,start));
+	assert.equal(prior.plans.length,1);
+	assert.equal(idx.plans.length,1);
+	assert.equal(prior.plans[0].id,idx.plans[0].id);
+	const delta=messages.slice(start);
+	assert.ok(!delta.some(m=>m.role==="toolResult"&&(m.toolName==="plan_init"||m.isError)));
+	const ids=new Set(delta.map(m=>m.id));
+	const row=outline.rows.find(r=>r.title.includes("匀速运动"));
+	assert.equal(row?.chapter,"第1章");
+	const route=row.links.find(l=>l.kind==="section-plan");
+	assert.ok(route&&ids.has(route.target.messageId),"No new section three plan");
+	const firstText=[...idx.passages.values()].find(part=>ids.has(part.messageId));
+	assert.equal(route.target.partId,firstText?.partId,"The section plan must come first");
+	assert.equal(route.target.messageId,firstText.messageId);
+	assert.ok(resolvePassage(idx,route.target));
+	assert.match(firstText.text,/教学单元.*要弄清的问题.*学到什么程度/);
+	assert.match(firstText.text,/印刷.*3/);
+	assert.match(firstText.text,/PDF.*5/i);
+	for(const r of outline.rows)for(const link of r.links)if(ids.has(link.target.messageId)){
+		assert.equal(r.id,row.id);
+		assert.ok(resolvePassage(idx,link.target));
+		if(link.kind==="lesson")assert.notEqual(link.target.partId,route.target.partId);
+	}
+}
 const stateFile=path.join(out,"class-state.json");
 const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,"utf8")):{ids:{},sent:[]};
 const save=()=>fs.writeFileSync(stateFile,JSON.stringify(state,null,2));
@@ -110,7 +143,7 @@ try {
 		if(state.sent.includes(key)) {console.log("Already sent",key);continue;}
 		const [track,text]=steps[key];
 		if(!state.ids[track]){
-			assert.ok(["plan","ask","direct","unknown","figure"].includes(key));
+			assert.ok(["plan","ask","direct","unknown","figure","naturalSetup"].includes(key));
 			state.ids[track]=(await api("/api/chats",{kind:"teach",title:label+track})).id;
 			save();
 		}
@@ -120,6 +153,17 @@ try {
 		assert.ok(before.messages.filter(m=>m.role==="user").every(m=>Object.values(steps).some(([,prompt])=>JSON.stringify(m.content).includes(prompt))||JSON.stringify(m.content).includes("按前面的要求只给章和节计划")));
 		assert.ok(!before.turnInFlight&&!before.messages.some(m=>m.role==="user"&&JSON.stringify(m.content).includes(text)));
 		if(key==="recover")assert.ok(before.messages.some(m=>m.stopReason==="error")&&indexLearning(before.messages).plans.length===1);
+		if(key==="naturalSetup")assert.equal(before.messages.length,0);
+		if(key==="naturalThree"){
+			const users=before.messages.filter(m=>m.role==="user");
+			assert.equal(users.length,1);
+			assert.ok(JSON.stringify(users[0].content).includes(steps.naturalSetup[1]));
+			const prior=indexLearning(before.messages);
+			assert.equal(prior.plans.length,1,"Expected the existing chapter route");
+			const rows=accumulateOutline(before.learningOutline,prior).rows;
+			assert.ok(rows.some(r=>r.title.includes("位移")&&r.links.some(l=>l.kind==="lesson")),"Missing section two");
+			assert.ok(!rows.some(r=>r.title.includes("匀速运动")&&r.links.some(l=>l.kind!=="chapter-plan")),"Section three already started");
+		}
 		const start=before.messages.length;
 		console.log("Starting",key);
 		const images=key==="figure"?[await samplePage(page)]:undefined;
@@ -143,6 +187,7 @@ try {
 		fs.writeFileSync(path.join(out,key+".json"),JSON.stringify(result,null,2));
 		console.log("Settled",key,JSON.stringify({plans:result.plans,events:events.map(e=>e.kind),errors,rejected:result.rejected,visible:result.passages.length}));
 		if(errors.length||!result.passages.length)throw Error("No verified teaching response for "+key);
+		if(key==="naturalThree")verifyNaturalTurn(done.messages,idx,outline);
 	}
 } finally {
 	await page?.close().catch(()=>{});browser?.disconnect();
@@ -181,25 +226,56 @@ async function reviewClass(page,api,ids){
 		};
 		console.log("Reindex",name,stats.links,stats.valid,stats.unresolved);
 		assert.equal(stats.links,stats.valid);
-		if(!["chapter","direct","figure"].includes(name))continue;
+		if(!["chapter","direct","figure","natural"].includes(name))continue;
 		await page.goto(new URL("/chat/"+id,base).href,{waitUntil:"domcontentloaded"});
 		const chip='[data-testid="outline-chip"]';
 		await page.waitForSelector(chip,{timeout:12000});
 		await sleep(1200);
-		const row=o.rows.find(r=>(name==="figure"||r.title.includes("§3")) && r.links.some(l=>l.kind==="section-plan"));
+		const row=o.rows.find(r=>(name==="figure"||r.title.includes("§3")||(name==="natural"&&r.title.includes("匀速运动"))) && r.links.some(l=>l.kind==="section-plan"));
 		assert.ok(row,name+" missing section plan");
 		const route=row.links.find(l=>l.kind==="section-plan");
 		const lecture=row.links.find(l=>l.kind==="lesson");
-		if(name!=="figure")assert.notEqual(lecture.target.partId,route.target.partId);
+		if(name!=="figure"&&(name!=="natural"||lecture))assert.notEqual(lecture.target.partId,route.target.partId);
+		if(name==="natural"){
+			verifyNaturalTurn(before.messages,idx,o);
+			assert.equal(stats.unresolved,0);
+			await page.setViewport({width:1460,height:1220});
+		}
 		const selected=links.filter(l=>l.kind!=="chapter-plan"||o.rows.filter(r=>r.chapter===o.rows.find(t=>t.links.includes(l)).chapter)
 			.flatMap(r=>r.links).find(other=>other.kind==="chapter-plan")===l);
 		for(const l of selected){
 			await page.click(chip);
 			await page.waitForFunction(key=>Array.from(document.querySelectorAll("aside [data-link-id]")).some(el=>el.dataset.linkId===key),{timeout:5000},l.id);
-			await page.evaluate(key=>Array.from(document.querySelectorAll("aside [data-link-id]")).find(el=>el.dataset.linkId===key).click(),l.id);
+			const button=await page.evaluate(key=>{
+				const el=Array.from(document.querySelectorAll("aside [data-link-id]")).find(el=>el.dataset.linkId===key);
+				el.click();return el.dataset.testid;
+			},l.id);
 			await page.waitForFunction(key=>Array.from(document.querySelectorAll(".lh-source-highlight")).some(el=>el.dataset.readingKey===key),{timeout:9000},l.target.partId);
 			await sleep(765);
 			if(l===route){stats.table=await page.evaluate(()=>!!document.querySelector(".lh-source-highlight table"));assert.equal(stats.table,true);}
+			if(name==="natural"&&(l===route||l===lecture)){
+				assert.equal(button,l===route?"section-title":"lesson-title");
+				const part=await page.$(".lh-source-highlight");
+				assert.equal(await part.evaluate(el=>el.dataset.readingKey),l.target.partId);
+				if(l===route){
+					stats.columns=await part.evaluate(el=>Array.from(el.querySelectorAll("thead th"),th=>th.innerText.trim()));
+					assert.deepEqual(stats.columns,["教学单元","要弄清的问题","学到什么程度"]);
+				}
+				// The transcript scrolls inside its own viewport. A full element
+				// screenshot of a long lesson would capture blank space below it.
+				const start=l===route
+					?(await page.$$('[data-testid="user-message"]')).at(-1)
+					:part;
+				if(l===route)assert.ok(await start.evaluate(el=>el.innerText.includes("开始学习第三节")));
+				await start.evaluate(el=>el.scrollIntoView({behavior:"instant",block:"start"}));
+				await sleep(150);
+				const a=await start.boundingBox(),b=await part.boundingBox();
+				const x=Math.max(0,Math.floor(Math.min(a.x,b.x))-12),y=Math.max(0,Math.floor(a.y)-4);
+				const right=Math.min(1460,Math.ceil(Math.max(a.x+a.width,b.x+b.width))+12);
+				const bottom=Math.min(880,Math.ceil(b.y+b.height)+14);
+				if(l===route)assert.ok(bottom>=b.y+b.height,"Plan table must fit in the capture");
+				await page.screenshot({path:path.join(out,button+".png"),clip:{x,y,width:right-x,height:bottom-y}});
+			}
 			stats.clicks++;
 		}
 		if(name==="chapter"){

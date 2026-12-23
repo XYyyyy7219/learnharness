@@ -34,6 +34,7 @@ const images=[
 	["21-multiple","同一节点的五次讲解"],["22-versions","查看和选择小节版本"],
 	["23-multiselect","一次整理多段补充"],["03-revisions","查看章计划的修订"],
 	["05-pdf","讲解与教材页面"],["15-associate","关联作答证据"],
+	["24-natural-plan","只说“开始学习第三节”后的计划"],["25-natural-lesson","同一轮独立的首讲开头"],
 ];
 fs.mkdirSync(dest,{recursive:true});
 for(const f of [tasks,evidence,"navigation-v2.md"])fs.copyFileSync(path.join(docs,f),path.join(dest,f));
@@ -48,11 +49,11 @@ main{max-width:1360px;margin:auto;padding:34px 40px 75px}header{display:grid;gri
 section{margin-bottom:30px}section>div{background:#fff;border:1px solid #dde3eb;border-radius:14px;overflow:hidden}article{display:grid;align-items:start;grid-template-columns:65px 1fr 120px 1fr;gap:18px;padding:18px 20px}article+article{border-top:1px solid #e7ebef}article p{margin:3px 0 0;font-size:14px;color:#4a596e}.tag{font-size:13px;font-weight:600;justify-self:start;background:#e5f3ec;color:#205f48;padding:4px 10px;border-radius:7px}.pending .tag{color:#935619;background:#fff0d9}.later .tag{color:#59697b;background:#edf0f6}code{display:block;font-size:13px;color:#395676}
 details{margin:14px 0 18px}summary{cursor:pointer;font-weight:600;color:#2e5c67}.shots{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}.shots a{text-decoration:none;font-size:14px}.shots img{width:100%;aspect-ratio:1.6;object-fit:cover;object-position:top left;border-radius:8px;border:1px solid #ccd6df;display:block;margin-bottom:6px}footer{border-top:1px solid #d5dfe6;padding:16px 0;font-size:14px}footer a{margin-right:18px}
 [hidden]{display:none!important}@media(max-width:980px){main{padding:20px}.grid,header{display:block}.score{margin-top:18px}.tools{position:static}nav{position:static;max-height:135px;margin-bottom:18px;column-count:2}article{grid-template-columns:62px 1fr 90px;gap:8px}article p:last-child{grid-column:2/-1}.note{display:block}.shots{grid-template-columns:repeat(2,1fr)}html{scroll-padding-top:10px}}@media print{.tools,nav,details{display:none}.grid{display:block}article{break-inside:avoid}}
-</style></head><body><main><header><div><div class="kicker">LEARNHARNESS　/　个人版　·　独立预览 02</div>
+</style></head><body><main><header><div><div class="kicker">LEARNHARNESS　/　个人版　·　本地 0.9.4</div>
 <h1>学习导航 V2.0 × 教学规则 V2.3</h1>
 <p>从小节计划回到课堂，按自己的习惯整理讲解。</p></div>
-<div class="score"><div><b>137</b><span>开发与验收项</span></div><div><b>${total}</b><span>通过或核验</span></div><div><b>${137-total}</b><span>其余与待授权</span></div></div></header>
-<div class="note"><p><strong>如何试用</strong>　在本文件旁双击 <code style="display:inline">Demo.cmd</code>，打开“原子物理 · 卢瑟福散射”，点目录里的 §3 查看原始计划。<br><small>在“目录整理”中可试拖动、撤销、切换计划版本。两份样例均为合成数据，正式程序和学习记录保持原样。</small></p>
+<div class="score"><div><b>137</b><span>开发与验收项</span></div><div><b>${total}</b><span>通过或核验</span></div><div><b>${137-total}</b><span>部分完成或暂缓</span></div></div></header>
+<div class="note"><p><strong>12.02 独立实测</strong>　<a href="verification/24-natural-plan.png">只说“开始学习第三节”后的计划</a>　<a href="verification/25-natural-lesson.png">单独定位的首讲</a><br><small>正式版从原桌面快捷方式打开。若想练习拖放和撤销，可运行旁边的 <code style="display:inline">Demo.cmd</code>，两份示例均为隔离合成数据。</small></p>
 <a href="navigation-v2-verification.md">打开验收记录 ↗</a></div>
 <details><summary>查看桌面实测截图　·　点击图片查看原图</summary><div class="shots">
 ${images.map(([file,title])=>'<a target="_blank" rel="noopener" href="verification/'+file+'.png"><img loading="lazy" src="verification/'+file+'.png" alt="'+title+'">'+title+'</a>').join("")}
@@ -65,9 +66,9 @@ ${images.map(([file,title])=>'<a target="_blank" rel="noopener" href="verificati
 <div class="grid"><nav aria-label="分组">${groups.map(g=>'<a href="#g'+g.id+'"><i>'+g.id+'</i>'+esc(g.title)+'</a>').join("")}</nav>
 <div><p id="empty" hidden>没有匹配项，试试重置筛选。</p>
 ${groups.map(g=>'<section id="g'+g.id+'"><h2><i>'+g.id+'</i>'+esc(g.title)+'</h2><div>'+g.items.map(r=>
-'<article data-priority="'+r.prio+'" data-state="'+esc(r.state)+'" class="'+(passed(r)?'done':r.state==='待授权'?'later':'pending')+'"><div><code>'+r.id+'</code><small>'+r.prio+'</small></div><div><strong>'+esc(r.name)+'</strong><p>'+esc(r.criterion)+'</p></div><span class="tag">'+esc(r.state)+'</span><p>'+esc(r.proof)+'</p></article>').join("")+'</div></section>').join("")}
+'<article data-priority="'+r.prio+'" data-state="'+esc(r.state)+'" class="'+(passed(r)?'done':r.state==='暂不发布'?'later':'pending')+'"><div><code>'+r.id+'</code><small>'+r.prio+'</small></div><div><strong>'+esc(r.name)+'</strong><p>'+esc(r.criterion)+'</p></div><span class="tag">'+esc(r.state)+'</span><p>'+esc(r.proof)+'</p></article>').join("")+'</div></section>').join("")}
 </div></div><footer><a href="navigation-v2-checklist.md">清单原文</a><a href="navigation-v2-verification.md">证据索引与验证边界</a><a href="#top">返回顶部 ↑</a>
-<p>实教通过仅代表本次合成教材样本。只读核验不会将更改写入正式版。待授权事项不自动执行。</p></footer></main>
+<p>实教通过仅代表本次合成教材样本。正式档案已备份并只读核对。本次仅更新本地，暂不发布 GitHub 或 Releases。</p></footer></main>
 <script>
 const by=id=>document.getElementById(id);
 const update=()=>{
