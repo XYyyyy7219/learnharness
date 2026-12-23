@@ -7,7 +7,22 @@ const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel
 const { READING_KEY, readPositions, writePositions } = require("./reading-position-codec.cjs");
 
 const MAX_FILE_BYTES = 1024 * 1024;
+const FOLDS_KEY = "lh:outline-folds";
 const codecs = new Map([
+	[FOLDS_KEY, raw => {
+		if (typeof raw !== "string" || raw.length > MAX_FILE_BYTES) throw new Error("Invalid folds.");
+		const parsed = JSON.parse(raw);
+		const token = v => typeof v === "string" && v.length > 0 && v.length <= 2000;
+		const ids = new Set();
+		if (parsed?.version !== 1 || !Array.isArray(parsed.chats) || parsed.chats.length > 128) throw new Error("Invalid folds.");
+		const chats = parsed.chats.map(c => {
+			if (!token(c?.id) || ids.has(c.id) || (c.current != null && !token(c.current)) ||
+				!Array.isArray(c.closed) || c.closed.length > 2000 || !c.closed.every(token)) throw new Error("Invalid folds.");
+			ids.add(c.id);
+			return { id: c.id, current: c.current ?? null, closed: [...new Set(c.closed)] };
+		});
+		return JSON.stringify({ version: 1, chats });
+	}],
 	[READING_KEY, raw => {
 		const positions = readPositions(raw);
 		if (!positions) throw new Error("Invalid reading positions.");
@@ -49,10 +64,10 @@ function readProfile(file, io) {
 	} finally { io.closeSync(fd); }
 }
 
-function desktopUIPreferences(profile, { io = fs, uuid, reading = false } = {}) {
+function desktopUIPreferences(profile, { io = fs, uuid, reading = false, folds = false } = {}) {
 	// Older builds reject unknown preference keys. Keep their file compatible
 	// and isolate a damaged reading cache from the panel settings.
-	const file = path.join(profile, reading ? "reading-positions.json" : "ui-preferences.json");
+	const file = path.join(profile, folds ? "outline-folds.json" : reading ? "reading-positions.json" : "ui-preferences.json");
 	// Missing is an empty store. A corrupt, future or unreadable file blocks
 	// all writes for this process, even if the learner changes their layout.
 	let values;
@@ -92,12 +107,14 @@ function desktopUIPreferences(profile, { io = fs, uuid, reading = false } = {}) 
 function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin, profile }) {
 	const store = desktopUIPreferences(profile);
 	const reading = desktopUIPreferences(profile, { reading: true });
-	const forKey = key => key === READING_KEY ? reading : store;
+	const folds = desktopUIPreferences(profile, { folds: true });
+	const forKey = key => key === READING_KEY ? reading : key === FOLDS_KEY ? folds : store;
 	// Prime the profile before the first window can run any renderer JS. The
 	// one synchronous read per document below serves memory only; even its
 	// first explicit open must be able to commit without awaiting hydration.
 	store.prime();
 	reading.prime();
+	folds.prime();
 	const requireTrusted = event => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, origin, BrowserWindow)) {
 			throw new Error("Untrusted desktop request.");

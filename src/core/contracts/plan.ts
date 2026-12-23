@@ -74,7 +74,12 @@ export interface DerivedPlanStatuses {
 
 /** Only a validated location moves the map. Failed, streaming or rejected
  * tool calls cannot promote a node to the current reading position. */
-export function lessonPosition(output: unknown): string | undefined {
+export function isPlanningPosition(value: unknown) {
+	const kind = (value as { kind?: unknown } | null)?.kind;
+	return kind === "chapter-plan" || kind === "section-plan";
+}
+export function lessonPosition(output: unknown, includePlans = false): string | undefined {
+	if (!includePlans && isPlanningPosition(output)) return;
 	const value = output as { ok?: unknown; nodeId?: unknown } | null;
 	return value?.ok === true && typeof value.nodeId === "string" && value.nodeId ? value.nodeId : undefined;
 }
@@ -126,6 +131,9 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
  */
 export interface PlanToolResult {
 	ok: boolean;
+	book?: string;
+	edition?: string;
+	reason?: string;
 	chapter?: string;
 	change?: "new" | "revise";
 	error?: string;
@@ -146,7 +154,7 @@ import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 
 /** Bind each receipt to its actual call. Providers can reuse an id on a
  * later turn, including on a retry that never reached the tool. */
-export function confirmedLessonPositions(messages: readonly LhMessage[]): Map<object, string> {
+export function confirmedLessonPositions(messages: readonly LhMessage[], includePlans = false): Map<object, string> {
 	const positions = new Map<object, string>();
 	const pending = new Map<string, { nodeId: string; block: object }>();
 	for (const message of messages) {
@@ -156,11 +164,11 @@ export function confirmedLessonPositions(messages: readonly LhMessage[]): Map<ob
 			for (const block of message.content) {
 				if (block.type !== "toolCall" || block.name !== "lesson_position") continue;
 				const nodeId = block.arguments?.nodeId;
-				if (typeof nodeId === "string") pending.set(block.id, { nodeId, block });
+				if (typeof nodeId === "string" && (includePlans || !isPlanningPosition(block.arguments))) pending.set(block.id, { nodeId, block });
 			}
 		} else if (message.role === "toolResult" && message.toolName === "lesson_position") {
 			const call = pending.get(message.toolCallId);
-			if (call && !message.isError && lessonPosition(message.details) === call.nodeId) positions.set(call.block, call.nodeId);
+			if (call && !message.isError && lessonPosition(message.details, includePlans) === call.nodeId) positions.set(call.block, call.nodeId);
 			pending.delete(message.toolCallId);
 		} else if (message.role === "user") pending.clear();
 	}

@@ -4,7 +4,7 @@ import type { LessonPlan, LessonLink, Passage, OutlineRow } from "./learning-nav
 export const lessonKinds = ["chapter-plan", "section-plan", "lesson", "supplement", "assessment", "review"] as const;
 export type LessonKind = typeof lessonKinds[number];
 export type LessonLocation = { chapter?: string; section?: string; kind?: LessonKind; title?: string };
-export type PlanLocation = { chapter?: string; change?: "new" | "revise" };
+export type PlanLocation = { chapter?: string; change?: "new" | "revise"; book?: string; edition?: string; reason?: string };
 export type ChapterEntry = { chapter: string; target: Passage; series?: string; title: string };
 
 function clean(v: unknown) {
@@ -56,16 +56,26 @@ function parts(label: string) {
 // Keep the original receipt ID for each snapshot. An inherited node must have
 // survived every intervening revision, not merely have the same slug today.
 export function buildLessonPlan(id: string, tree: PlanTree, raw: PlanLocation, prior?: LessonPlan): LessonPlan {
-	const labels = tree.nodes.map(n => parts(n.title.trim()));
+	const declared = clean(raw.chapter);
+	const labels = tree.nodes.map(n => {
+		const title = n.title.trim();
+		const p = parts(title);
+		if (declared && /^§\s*\d+[.．]/.test(title) && p.chapter && chapterKey(p.chapter) !== chapterKey(declared)) {
+			return { ...p, chapter: declared, section: chapterKey(p.chapter), deep: true };
+		}
+		return p;
+	});
 	const chapters = new Map<string, string>();
 	for (const p of labels) if (p.chapter) chapters.set(chapterKey(p.chapter), p.chapter);
-	const declared = clean(raw.chapter);
 	if (declared) chapters.set(chapterKey(declared), declared);
 	const chapter = chapters.size === 1 ? [...chapters.values()][0] : undefined;
 	const old = new Map(prior?.tree.nodes.map(n => [n.id, n.title]));
 	const inherited = new Set<string>();
 	let unchanged = 0;
-	if (prior?.chapter && chapter && chapterKey(prior.chapter) === chapterKey(chapter) && raw.change !== "new") {
+	const book = clean(raw.book), edition = clean(raw.edition);
+	const sameSource = (!book || !prior?.book || book === prior.book) &&
+		(!edition || !prior?.edition || edition === prior.edition);
+	if (sameSource && prior?.chapter && chapter && chapterKey(prior.chapter) === chapterKey(chapter) && raw.change !== "new") {
 		for (const node of tree.nodes) {
 			const previous = old.get(node.id);
 			if (!previous) continue;
@@ -88,6 +98,8 @@ export function buildLessonPlan(id: string, tree: PlanTree, raw: PlanLocation, p
 		if ((p.chapter || declared) && !sections.has(p.section)) sections.set(p.section, p.prefix + " " + p.name);
 	}
 	return { id, tree, chapter: revised ? prior.chapter : chapter, series: revised ? prior.series : id,
+		book: book || (revised ? prior.book : undefined), edition: edition || (revised ? prior.edition : undefined),
+		reason: clean(raw.reason) || undefined,
 		revision: revised ? prior.revision + 1 : 1, inherited, sections,
 		current: revised && prior.current && inherited.has(prior.current) ? prior.current : null,
 		visited: new Set(revised ? [...prior.visited].filter(n => inherited.has(n)) : []) };
@@ -107,12 +119,23 @@ export function chapterHeading(text: string): string | undefined {
 export function identifyLesson(plan: LessonPlan, label: string, text: string, loc: LessonLocation) {
 	const lines = headings(text);
 	const first = lines[0] ?? "";
-	const node = parts(label);
-	const heading = lines.slice(0, 3).map(parts).find(p => p.section);
 	const explicit = loc.section ? parts(loc.section) : undefined;
+	const rawNode = parts(label);
+	const node = explicit?.section && /^§\s*\d+[.．]/.test(label) && rawNode.chapter &&
+		chapterKey(rawNode.chapter) === explicit.section && (loc.chapter || plan.chapter) ?
+		{...rawNode, chapter: loc.chapter || plan.chapter, section: explicit.section} : rawNode;
+	// A teacher may label a unit of §3 as §3.1. Only disambiguate a
+	// bare unit heading when the section itself has independent evidence.
+	const known = explicit?.section ?? node.section;
+	const unit = (s: string) => {
+		const m = /^§\s*(\d+)[.．]\d+/.exec(s);
+		return m && number(m[1]!) === known && !!(loc.chapter || node.chapter || plan.chapter);
+	};
+	const heading = lines.slice(0, 3).filter(s => !unit(s)).map(parts).find(p => p.section);
+	const firstChapter = unit(first) ? undefined : parts(first).chapter;
 	const source = loc.kind === "chapter-plan" ? undefined : explicit ?? (node.section ? node : heading);
-	const chapter = loc.chapter || source?.chapter || node.chapter || parts(first).chapter || plan.chapter || "未标明章节";
-	const conflict = new Set([loc.chapter, explicit?.chapter, node.chapter, heading?.chapter, parts(first).chapter, plan.chapter]
+	const chapter = loc.chapter || source?.chapter || node.chapter || firstChapter || plan.chapter || "未标明章节";
+	const conflict = new Set([loc.chapter, explicit?.chapter, node.chapter, heading?.chapter, firstChapter, plan.chapter]
 		.filter((v): v is string => !!v).map(chapterKey)).size > 1 ||
 		new Set([explicit?.section, node.section, heading?.section].filter(Boolean)).size > 1;
 	const key = conflict ? undefined : source?.section || loc.section;
@@ -133,10 +156,16 @@ export function identifyLesson(plan: LessonPlan, label: string, text: string, lo
 		/(?:节末|小节)测评(?:批改|讲评)|(?:小节|节末)回顾/.test(first) ? "review" :
 		/(?:节末|小节)测评$/.test(first) ? "assessment" :
 		/^补充/.test(node.name) ? "supplement" : "lesson");
+	const topic = (s: string) => s.replace(/^(?:当前位置|教学单元\s*\d*)[：:]\s*/, "").trim();
+	const specific = (s: string) => !!s && !/^(?:讲解|教学单元|节点|未命名|第)\s*\d*[次讲]?$/.test(s);
+	const caption = /^#{1,6}\s/.test(text.trimStart()) && topic(parts(first).name);
+	const excerpt = first.length <= 72 && !/[$|\\]|^(?:好的|继续|下面|我们先|让我们|请看)/.test(first) ? first : "";
 	const fallback = kind === "section-plan" ? "小节学习计划" : kind === "chapter-plan" ? "章节学习计划" :
-		kind === "assessment" ? "小节测评" : kind === "review" ? "小节回顾" : node.name || label;
+		kind === "assessment" ? "小节测评" : kind === "review" ? "小节回顾" :
+		specific(node.name) ? node.name : (caption && specific(caption) ? caption.slice(0,120) : excerpt || node.name || label);
 	return { group, chapter: conflict ? "未标明章节" : chapter, title: conflict ? label : sectionTitle,
-		kind, overview, linkTitle: loc.title || (overview && stage && !route ? stage.slice(0, 120) : fallback) };
+		kind, overview, linkTitle: loc.title && specific(loc.title) ? loc.title :
+			(overview && stage && !route ? stage.slice(0, 120) : fallback) };
 }
 
 export function isLecture(link: LessonLink) {
@@ -144,11 +173,26 @@ export function isLecture(link: LessonLink) {
 }
 export function sectionPlan(row: OutlineRow) {
 	return row.links.find(l => !l.hidden && l.id === row.preferredPlan && l.kind === "section-plan") ??
-		row.links.find(l => !l.hidden && l.kind === "section-plan") ??
+		sectionVersions(row)[0] ??
 		row.links.find(l => !l.hidden && l.overview);
+}
+export function sectionVersions(row: OutlineRow) {
+	return row.links.filter(l => !l.hidden && l.kind === "section-plan")
+		.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+}
+export function chapterScope(row: OutlineRow) {
+	const heading = row.chapter.trim();
+	// Equivalent number spellings in one series are the same chapter.
+	// Preserve a customized heading in full, including its distinguishing text.
+	const key = chapterPattern.exec(heading)?.[0] === heading ? "第" + chapterKey(heading) + "章" : row.chapter;
+	return JSON.stringify([row.series ?? "", key]);
+}
+export function textbookName(p: {book?: string; edition?: string}) {
+	return [p.book, p.edition].filter(Boolean).join(" · ");
 }
 export function lessonLabel(row: OutlineRow, link: LessonLink) {
 	const label = link.title || row.title;
-	const same = row.links.filter(l => (l.title || row.title) === label);
+	const same = row.links.filter(l => (l.title || row.title) === label)
+		.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity));
 	return same.length <= 1 ? label : label + " · 第" + (same.indexOf(link) + 1) + "次";
 }

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { rightPanelLayouts } from "../components/right-panel-layout";
+import { initialFolds, saveFolds } from "../components/outline-folds";
 import { readingPositions } from "../components/reading-position";
 import { READING_KEY } from "../electron/reading-position-codec.cjs";
 import type { DesktopUIPreferences } from "../components/ui-preferences";
@@ -198,4 +199,25 @@ test("reading positions survive a different Electron port without changing the p
 	assert.throws(() => second.write(second.event, READING_KEY, "broken"));
 	assert.equal(fs.readFileSync(file, "utf8"), baseline);
 	assert.throws(() => second.read(first.event, READING_KEY), /Untrusted/);
+});
+
+test("outline folds survive an origin change, leave 0.9.4 files untouched and reject malformed updates", async t => {
+	const {profile,file}=scratch(t);
+	const a=start(profile,"http://127.0.0.1:44001");
+	const folds = "lh:outline-folds";
+	const rows=[{id:"row",title:"§3",chapter:"第1章",links:[{id:"new",target:{messageId:"m",partId:"m-t0",signature:"s"}}]}];
+	assert.equal(initialFolds(a.document,"one",rows).size,0);
+	saveFolds(a.document,"one",new Set(["row","c:第1章"]),"old");
+	await tick();
+	saveFolds(a.document,"two",new Set(["other"]),"other");
+	await tick();
+	const b=start(profile,"http://127.0.0.1:44002");
+	assert.deepEqual([...initialFolds(b.document,"one",rows,"old")],["row","c:第1章"]);
+	assert.deepEqual([...initialFolds(b.document,"one",rows,"new")],[]);
+	assert.deepEqual([...initialFolds(b.document,"two",rows,"other")],["other"]);
+	assert.equal(fs.existsSync(file),false);
+	assert.equal(fs.existsSync(path.join(profile,"reading-positions.json")),false);
+	const before=b.read(b.event,folds);
+	assert.throws(()=>b.write(b.event,folds,JSON.stringify({version:1,chats:[{id:"one",closed:[{}]}]})));
+	assert.equal(b.read(b.event,folds),before);
 });

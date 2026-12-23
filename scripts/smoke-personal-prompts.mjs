@@ -33,6 +33,10 @@ const checksumFixture = () => [
 		.map(file => path.join(data, "chats", file)),
 ].map(file => [file, fs.readFileSync(file)]);
 const before = upgradeArg ? checksumFixture() : [];
+const load = !upgradeArg && process.env.LH_NAV_LOAD === "1" ? await import("./navigation-load.mjs") : null;
+const fixture = load && await load.seedLoad(data);
+let finishLoad;
+const finished = new Promise(resolve => { finishLoad = resolve; });
 const sectionsToText = sections => sections.map(s => (s.enabled ? s.overrideText : s.sourceText).trim())
 	.filter(Boolean).join("\n\n---\n\n");
 const texts = content => typeof content === "string" ? content : (content ?? []).map(part => part.text ?? "").join("");
@@ -51,13 +55,23 @@ function reply(body, choice, res) {
 		function: { name: choice.tool, arguments: JSON.stringify(choice.args) },
 	}] } : { role: "assistant", content: choice.text };
 	res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+	if (choice.before) res.write("data: " + chunk({role:"assistant",content:choice.before},null)+"\n\n");
 	res.end("data: " + chunk(delta, null) + "\n\ndata: " + chunk({}, choice.tool ? "tool_calls" : "stop") + "\n\ndata: [DONE]\n\n");
 }
 function teacherReply(messages) {
 	const called = name => messages.some(m => m.tool_calls?.some(call => call.function?.name === name));
 	const navigation = !!process.env.LH_EXPECT_NAV_V2;
 	if (!called("plan_init")) return { tool: "plan_init", args: { mermaid: "graph TD\nvelocity[速度] --> distance[位移]",
-		...(navigation && {chapter:"第1章",change:"new"}) } };
+		...(navigation && {chapter:"第1章",change:"new",book:"合成力学",edition:"演示版"}) } };
+	if (navigation && step === "teach") {
+		const n = messages.flatMap(m=>m.tool_calls ?? []).filter(c=>c.function.name==="lesson_position").length;
+		const unit = {chapter:"第1章",nodeId:"velocity"};
+		if (n===0) return {tool:"lesson_position",args:{...unit,kind:"chapter-plan",title:"运动学路线"}};
+		if (n===1) return {before:"# 第1章 学习计划\n先速度再位移。",tool:"lesson_position",
+			args:{...unit,section:"§1 运动",kind:"section-plan",title:"本节路线"}};
+		if (n===2) return {before:"# 第1章 §1 运动｜学习计划\n\n|教学单元|要弄清的问题|学到什么程度|\n|---|---|---|\n|速度|速度如何变化|推出速度方程|",
+			tool:"lesson_position",args:{...unit,section:"§1 运动",kind:"lesson",title:"速度"}};
+	}
 	if (personalByDefault && step === "teach" && !called("lesson_position")) return { tool: "lesson_position", args: { nodeId: "velocity",
 		...(navigation && {chapter:"第1章",section:"§1 运动",title:"速度",kind:"lesson"}) } };
 	if (step === "assessment") return { text: "A 概念理解：最高点速度为零。B 独立推导：待测。C 解题应用：待测。" };
@@ -81,6 +95,8 @@ const mock = http.createServer(async (req, res) => {
 			return;
 		}
 		assert.equal(req.url, "/v1/chat/completions");
+		// A multi-byte Chinese character can straddle two network chunks.
+		req.setEncoding("utf8");
 		let raw = "";
 		for await (const chunk of req) raw += chunk;
 		const body = JSON.parse(raw);
@@ -136,6 +152,20 @@ const mock = http.createServer(async (req, res) => {
 				strands: [{ strand: "匀加速运动", assessment: "尚未检验" }], summary: "已预习，直接讲速度推导",
 			} } }, res);
 		}
+		if (role === "teacher" && step === "load" && load) {
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const push = (delta, finish_reason = null) => res.write("data: " + JSON.stringify({
+				id: "combined", object: "chat.completion.chunk", created: 1, model: body.model,
+				choices: [{ index: 0, delta, finish_reason }],
+			}) + "\n\n");
+			push({ role: "assistant", content: "并行验收中" });
+			const tick = setInterval(() => push({ content: " ·" }), 250);
+			try { await Promise.race([finished, sleep(25000, null, { ref: false })]); } finally { clearInterval(tick); }
+			push({ content: "并行验收结束" });
+			push({}, "stop");
+			res.end("data: [DONE]\n\n");
+			return;
+		}
 		if (role === "teacher" && step === "switch") {
 			await switching;
 			return reply(body, { text: "切换课堂后的唯一答复" }, res);
@@ -167,7 +197,7 @@ mock.listen(0, "127.0.0.1");
 await once(mock, "listening");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(LH_|ELECTRON_RUN_AS_NODE|OPENAI_|ANTHROPIC_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)/i.test(key)));
 env.LH_UPDATE_FEED = "http://127.0.0.1:1/";
-const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0"],
+const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0", ...(load ? ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"] : [])],
 	{ cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
 const exit = once(child, "exit");
 let browser;
@@ -245,12 +275,17 @@ try {
 			record.messages.some(m => m.role === "toolResult" && m.toolName === (personalByDefault ? "lesson_position" : "plan_init") && m.details?.ok !== false));
 		assert.ok(lesson.messages.some(m => m.role === "toolResult" && m.toolName === "probe_done" && m.details?.ok === true));
 		if (["0.9.1", "0.9.2", "0.9.3", "0.9.4"].includes(edition)) {
-			const first = lesson.learningOutline.rows[0];
+			const first = lesson.learningOutline.rows[process.env.LH_EXPECT_NAV_V2 ? 1 : 0];
 			assert.equal(first.title, process.env.LH_EXPECT_NAV_V2 ? "§1 运动" : "速度");
 			if (process.env.LH_EXPECT_NAV_V2) {
 				assert.equal(first.chapter, "第1章");
-				assert.equal(first.links[0].title, "速度");
-				assert.equal(first.links[0].kind, "lesson");
+				assert.equal(first.book, "合成力学");
+				assert.equal(first.edition, "演示版");
+				const delivered = lesson.learningOutline.rows.flatMap(row=>row.links);
+				assert.deepEqual(delivered.map(l=>l.kind),["chapter-plan","section-plan","lesson"]);
+				assert.equal(new Set(delivered.map(l=>l.target.partId)).size,3);
+				assert.equal(first.links[1].title, "速度");
+				console.log("One teaching turn delivered separate chapter, section and lecture passages");
 				assert.ok(lesson.messages.some(m => m.toolName === "plan_init" && m.details?.change === "new"));
 			}
 			assert.equal(first.links[0].nodeId, "velocity");
@@ -308,6 +343,11 @@ try {
 			}
 			assert.ok(!fs.existsSync(path.join(data, "prompts")), "fresh profile must not need generated overrides");
 		}
+		if (load) {
+			step = "load";
+			const requests = () => captured.filter(e => e.step === "load" && e.role === "teacher").length;
+			await load.checkLoad(page, page.url(), fixture, () => until(requests, "load start", 15000), finishLoad, requests);
+		}
 		if (!personalByDefault || ["0.9.1", "0.9.2", "0.9.3", "0.9.4"].includes(edition)) {
 			await checked("/api/settings/prompts/prober/10-probe-doctrine.md", "PUT", { text: legacy });
 			await checked("/api/settings/agent", "PUT", { prompts: { "prober/10-probe-doctrine.md": true } });
@@ -321,6 +361,7 @@ try {
 	const [code] = await Promise.race([exit, sleep(12_000, [], { ref: false })]);
 	assert.equal(code, 0);
 } finally {
+	finishLoad();
 	continueSwitch();
 	browser?.disconnect();
 	if (child.exitCode === null) child.kill();

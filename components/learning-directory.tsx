@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useImperativeHandle, type ReactNode, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { BookOpenText, Undo2, WaypointsIcon, X } from "lucide-react";
-import { accumulateOutline, indexLearning, lessonLabel, lessonKinds, type LessonKind, messageAnchorId, planTargets, resolvePassage, validOutline,
+import { accumulateOutline, indexLearning, lessonLabel, lessonKinds, type LessonKind, messageAnchorId, planBindings, resolvePassage, validOutline,
 	type LearningOutline, type OutlineEdit, type OutlineRow, type LhMessage, type Passage } from "@/src/core";
 import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
 
@@ -39,7 +39,7 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 	const [saving, setSaving] = useState(false);
 	const [canUndo, setUndo] = useState(false);
 	const [focus, setFocus] = useState<string>();
-	const needsSave = saved?.navigation !== 2 && outline.rows.length > 0;
+	const needsSave = saved?.structure !== 1 && outline.rows.length > 0;
 	async function save(edit: OutlineEdit) {
 		if (saving) return false;
 		setSaving(true);
@@ -64,7 +64,7 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 		for (const p of index.passages.values()) if (!parts.has(p.messageId)) parts.set(p.messageId, p.partId);
 		return parts;
 	}, [index]);
-	const targets = useMemo(() => planTargets(index, outline, plan), [index, outline, plan]);
+	const {targets, choices} = useMemo(() => planBindings(index, outline, plan), [index, outline, plan]);
 	const current = outline.rows.flatMap(row => row.links).find(link => link.id === index.current);
 	const currentTarget = resolvePassage(index, current?.target);
 
@@ -141,7 +141,7 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 		{!open && back && currentTarget && <button type="button" className={chip} aria-label="返回当前学习位置" onClick={() => arrive({ key: currentTarget.partId, offset: 16 }, "current")}>回到当前</button>}
 		{!open && notice && <span role="status" className="absolute top-full right-2 z-20 rounded border bg-background p-2 text-xs">{notice}</span>}
 	</>;
-	return { chatId, open, setOpen, toolbar, canUndo, focus, setFocus, needsSave, targets, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
+	return { chatId, open, setOpen, toolbar, canUndo, focus, setFocus, needsSave, targets, choices, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
 		messages, showAnswer: (key: string) => arrive({ key, offset: 16 }, "jump"),
 		damaged: saved !== undefined && !validOutline(saved) };
 }
@@ -229,10 +229,9 @@ export function DirectoryPanel() {
 export function PlanPanel() {
 	const { navigation, planOpen, messages, setPlanOpen } = useContext(NavigationContext)!;
 	return planOpen ? <PlanPopup key={navigation.plan?.id} plans={navigation.index.plans}
-		onShowOutline={teachingNode => {
-			const target = navigation.targets.get(teachingNode);
-			const link = navigation.outline.rows.flatMap(row => row.links).find(l => l.target.partId === target?.partId);
-			if (!link) return;
+		choices={navigation.choices}
+		onChoose={(link, directory) => {
+			if (!directory) { navigation.go(link.target); return; }
 			navigation.setFocus(link.id);
 			setPlanOpen(false);
 			navigation.setOpen(true);
@@ -295,15 +294,15 @@ function OutlineEditor({ nav, row, initialLink, close }: { initialLink?: string;
 		const binding = nodes.find(n => JSON.stringify([n.planId, n.nodeId]) === node);
 		const ok = await nav.save(merge && row ? { type: "merge", id: row.id, into: merge } : {
 			type: "save", id: row?.id, chapter, title, linkId, partId: selected?.partId, signature: selected?.signature,
-			planId: binding?.planId, nodeId: binding?.nodeId, kind,
+			planId: binding?.planId, nodeId: binding?.nodeId, detachNode: node === "detach" || undefined, kind,
 		});
 		if (ok) close();
 	}
 	return <div className="space-y-3 px-2 text-xs">
-		{row && <label className="block">合并到
+		{row && row.links.every(l => l.kind !== "chapter-plan") && <label className="block">合并到
 			<select className={field} value={merge} onChange={e => setMerge(e.target.value)}>
 				<option value="">不合并</option>
-				{nav.outline.rows.filter(r => r.id !== row.id).map(r => <option key={r.id} value={r.id}>{r.chapter} · {r.title}</option>)}
+				{nav.outline.rows.filter(r => r.id !== row.id && r.links.every(l => l.kind !== "chapter-plan")).map(r => <option key={r.id} value={r.id}>{r.chapter} · {r.title}</option>)}
 			</select>
 		</label>}
 		{merge ? <p>将本节并入所选小节，保留全部讲解入口。</p> : <>
@@ -311,13 +310,14 @@ function OutlineEditor({ nav, row, initialLink, close }: { initialLink?: string;
 			<datalist id="outline-chapters">{Array.from(new Set(nav.outline.rows.map(r => r.chapter)), name => <option key={name}>{name}</option>)}</datalist>
 			<label className="block">小节标题<input className={field} value={title} maxLength={300} onChange={e => setTitle(e.target.value)} /></label>
 			{!row && <label className="block">入口类型<select value={kind} className={field} onChange={e => setKind(e.target.value as LessonKind)}>{lessonKinds.map(k => <option key={k} value={k}>{kindNames[k]}</option>)}</select></label>}
-			{!row && !!nodes.length && <label className="block">关联计划节点（可选）
-				<select className={field} value={node} onChange={e => setNode(e.target.value)}>
-					<option value="">仅补建目录</option>
+			{!!nodes.length && <label className="block">关联计划节点（可选）
+				<select aria-label="关联计划节点" className={field} value={node} onChange={e => setNode(e.target.value)}>
+					<option value="">{row ? "保留原关联" : "仅补建目录"}</option>
+					{linked?.nodeId && <option value="detach">解除与计划节点的关联</option>}
 					{nodes.map(n => <option key={JSON.stringify([n.planId, n.nodeId])} value={JSON.stringify([n.planId, n.nodeId])}>{n.label}</option>)}
 				</select>
 			</label>}
-			{row && row.links.length > 1 && <select aria-label="修改讲解入口" value={linkId} onChange={e => { setLinkId(e.target.value); select(undefined); }} className={field}>
+			{row && row.links.length > 1 && <select aria-label="修改讲解入口" value={linkId} onChange={e => { setLinkId(e.target.value); select(undefined); setNode(""); }} className={field}>
 				{row.links.map(link => <option key={link.id} value={link.id}>{lessonLabel(row, link)}</option>)}
 			</select>}
 			<p className="line-clamp-3 break-words text-muted-foreground">{selectedText ? "关联讲解 · " + selectedText.slice(0, 120) : "请选择原始讲解"}</p>

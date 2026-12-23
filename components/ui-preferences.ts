@@ -3,7 +3,7 @@ import type { READING_KEY } from "../electron/reading-position-codec.cjs";
 
 // Private host plumbing, not a supported plugin API. The desktop bridge is
 // ambient in the trusted renderer; main requires a codec allowlist entry.
-type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY | typeof READING_KEY;
+type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY | typeof READING_KEY | "lh:outline-folds";
 export interface DesktopUIPreferences {
 	read(key: UIPreferenceKey): string | null;
 	write(key: UIPreferenceKey, raw: string): Promise<void>;

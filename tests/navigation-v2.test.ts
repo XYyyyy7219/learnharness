@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import { accumulateOutline, indexLearning, planTargets, resolvePassage, validOutline, type LearningOutline } from "../src/core/learning-navigation.ts";
-import { sectionPlan, lessonLabel } from "../src/core/navigation-structure.ts";
+import { accumulateOutline, indexLearning, planBindings, planTargets, resolvePassage, validOutline, type LearningOutline } from "../src/core/learning-navigation.ts";
+import { derivePlanStatusesLh, derivePlanStatuses } from "../src/core/contracts/plan.ts";
+import { chapterScope, sectionPlan, sectionVersions, lessonLabel } from "../src/core/navigation-structure.ts";
 import { editOutline } from "../src/core/outline-edit.ts";
 import { learningEvidence } from "../src/core/learning-evidence.ts";
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-navigation-v2-"));
@@ -171,4 +172,155 @@ test("teacher has V2.3 with an enabled existing personal slot, Practice does not
 	assert.match(system,/教材教学 V2\.3/);
 	assert.match(system,/section-plan/);
 	assert.doesNotMatch(composeInstructions("practice",{}),/教材教学 V2\.3/);
+});
+
+test("03.01-09 textbook editions isolate reused chapter names, teaching numbers never trump explicit §3",()=>{
+	const chapter="第1章",section="§3 散射",book="原子物理";
+	for(const label of ["第1章 §3 散射","§3.1 入射几何","§3．1 入射几何"]){
+		const msg=[...plan("a",{s:label},{chapter,book,edition:"初版",change:"new"}),
+			...at("first","s","## §3.1 单粒子建模",{chapter,section,kind:"lesson",title:"单粒子建模"}),
+			...plan("b",{s:label},{chapter,book,edition:"二版",change:"revise"}),
+			...at("next","s","## §3.1 碰撞参数",{chapter,section,kind:"lesson",title:"碰撞参数"})];
+		const i=indexLearning(msg),o=accumulateOutline(undefined,i);
+		assert.deepEqual(o.rows.map(r=>r.chapter),[chapter,chapter]);
+		assert.deepEqual(o.rows.map(r=>r.edition),["初版","二版"]);
+		assert.notEqual(chapterScope(o.rows[0]!),chapterScope(o.rows[1]!));
+		assert.equal(i.activePlan?.revision,1);
+		assert.equal(planTargets(i,o,i.activePlan).get("s")?.messageId,"next");
+		assert.equal(planTargets(i,o,i.plans[0]).get("s")?.messageId,"first");
+	}
+	const i=indexLearning([...plan("a",base),...at("amb","geo","# 第三章 §1 碰撞参数",{chapter,section})]);
+	assert.equal(i.rows[0]?.chapter,"未标明章节");
+	const j=indexLearning([...plan("a",{s:"第一章 第三节 散射"}),...at("main","s","# 第一章 第三节 散射"),
+		...at("add","s","## §3 补充")]);
+	assert.equal(j.rows.length,1);
+});
+
+test("04.05 04.06 08.09 11.08 initial plan survives reordered Preview 1, explicit default, hides, writes and merge",()=>{
+	const chapter="第1章",section="§3 散射";
+	const msg=[...start,...at("second","intro","修订",{chapter,section,kind:"section-plan",title:"路线修订"})];
+	const i=indexLearning(msg),o=accumulateOutline(undefined,i),first=o.rows[0]!,latest=first.links.at(-1)!;
+	const moved=editOutline(o,i,{type:"arrange",into:first.id,before:first.links[0]!.id,links:[latest.id]},"tmp")!;
+	assert.equal(sectionPlan(moved.rows[0]!)?.target.messageId,"overview");
+	const preview=JSON.parse(JSON.stringify(moved)) as LearningOutline;
+	delete preview.structure;
+	for(const l of preview.rows[0]!.links) delete l.order;
+	const migrated=accumulateOutline(preview,i);
+	assert.deepEqual(sectionVersions(migrated.rows[0]!).map(l=>l.target.messageId),["overview","second"]);
+	const choice={type:"link",id:first.id,linkId:latest.id,title:"自定",kind:"section-plan",preferred:true} as const;
+	const changed=editOutline(migrated,i,choice,"x")!;
+	const saved=accumulateOutline(JSON.parse(JSON.stringify(changed)),i);
+	assert.equal(sectionPlan(saved.rows[0]!)?.target.messageId,"second");
+	const hidden=editOutline(saved,i,{...choice,hidden:true},"x")!;
+	assert.equal(sectionPlan(hidden.rows[0]!)?.target.messageId,"overview");
+	assert.deepEqual(accumulateOutline(migrated,i),migrated);
+	const split=editOutline(o,i,{type:"arrange",links:[latest.id],into:first.id,split:"余下计划"},"x")!;
+	const merged=editOutline(split,i,{type:"merge",id:first.id,into:"x"},"y")!;
+	assert.equal(sectionPlan(merged.rows[0]!)?.target.messageId,"overview");
+});
+
+test("05.05 10.04 plans are independent of visited status in native, projected and directory views",()=>{
+	const loc={chapter:"第1章",kind:"section-plan"};
+	const msg=[...plan("a",base),...at("p1","intro","第一份路线",{...loc,section:"§3 散射"}),
+		...at("p2","other","第二份路线",{...loc,section:"§4 验证"})];
+	const i=indexLearning(msg);
+	assert.equal(i.current,undefined);
+	assert.equal(i.activePlan?.current,null);
+	assert.equal(i.activePlan?.visited.size,0);
+	assert.deepEqual(derivePlanStatusesLh(i.activePlan!.tree,msg),{current:null,visited:new Set()});
+	const projected=[{parts:[{type:"tool-lesson_position",state:"output-available",output:{ok:true,nodeId:"intro",...loc}}]}];
+	assert.equal(derivePlanStatuses(i.activePlan!.tree,projected).current,null);
+	const j=indexLearning([...start,...msg.slice(2)]);
+	assert.equal(j.current,indexLearning(start).current);
+	assert.equal(j.activePlan?.current,"angle");
+	assert.equal(j.activePlan?.visited.has("other"),false);
+	const k=indexLearning([...msg,...at("actual","other","开讲",{...loc,section:"§4 验证",kind:"lesson",title:"观测"})]);
+	assert.equal(k.activePlan?.current,"other");
+	assert.equal(k.rows.at(-1)?.links.at(-1)?.target.messageId,"actual");
+});
+
+test("06.04 all and only real teaching choices survive revisions and manual reorder",()=>{
+	const msg=[...log,...at("bonus","geo","补充一",{kind:"supplement",title:"几何细节"}),
+		...at("quiz","geo","测评",{kind:"assessment",title:"计算"}),...at("end","geo","回顾",{kind:"review"})];
+	const i=indexLearning(msg),o=accumulateOutline(undefined,i);
+	o.rows[0]!.links.reverse();
+	const {choices,targets}=planBindings(i,o,i.activePlan);
+	assert.deepEqual(choices.get("geo")?.map(l=>l.target.messageId),["geometry","geometry2","bonus"]);
+	assert.equal(targets.get("geo")?.messageId,"geometry");
+	assert.equal(choices.has("intro"),false);
+	assert.equal(planBindings(i,o,i.plans[0]).choices.get("geo")?.length,2);
+	const l=choices.get("geo")![0]!;
+	assert.match(lessonLabel(o.rows[0]!,l),/第1次/);
+	const changed=indexLearning(msg.map(m=>m.id==="geometry"?say("geometry","edited"):m));
+	assert.equal(planBindings(changed,o,changed.activePlan).choices.get("geo")?.length,2);
+});
+
+test("02.07 10.02 skip handoffs, prefer precise titles over numbering, preserve user changes after new lectures",()=>{
+	const msg=[...plan("generic",{s:"第1章 §3 讲解 2"}),...tool("call","lesson_position",{nodeId:"s"},{nodeId:"s"}),
+		say("wait","好，我们继续。"),say("actual","# 反冲修正")];
+	const i=indexLearning(msg),o=accumulateOutline(undefined,i),row=o.rows[0]!,l=row.links[0]!;
+	assert.equal(l.title,"反冲修正");
+	assert.equal(l.target.messageId,"actual");
+	const edited=editOutline(o,i,{type:"link",id:row.id,linkId:l.id,title:"我改的",kind:"lesson",hidden:true},"x")!;
+	const n=indexLearning([...msg,...at("extra","s","估算薄靶概率")]);
+	const after=accumulateOutline(edited,n);
+	assert.deepEqual(after.rows[0]!.links.map(link=>link.title),["我改的","估算薄靶概率"]);
+	assert.equal(after.rows[0]!.links[0]!.hidden,true);
+	assert.equal(validOutline({...o,structure:2}),false);
+});
+
+test("07.05-11 chapter, row and batch operations preserve independently resolvable links",()=>{
+	const msg=[...log,...at("four","other","测量"),...plan("chapter-ten",{x:"10.1 热力学系统"}),...at("ten","x","系统")];
+	const i=indexLearning(msg),o=accumulateOutline(undefined,i);
+	const [a,b,c]=o.rows as [typeof o.rows[number],typeof o.rows[number],typeof o.rows[number]];
+	const reordered=editOutline(o,i,{type:"chapter",id:c.id,into:a.id},"x")!;
+	assert.deepEqual(reordered.rows.map(r=>r.id),[c.id,a.id,b.id]);
+	const placed=editOutline(reordered,i,{type:"place",id:b.id,into:c.id},"x")!;
+	assert.equal(chapterScope(placed.rows[0]!),chapterScope(c));
+	const batch=a.links.slice(-3).map(l=>l.id);
+	const moved=editOutline(placed,i,{type:"arrange",links:batch,into:c.id},"x")!;
+	const rebuilt=accumulateOutline(moved,i);
+	assert.deepEqual(rebuilt.rows.find(r=>r.id===c.id)?.links.slice(-3).map(l=>l.id),batch);
+	assert.equal(rebuilt.rows.flatMap(r=>r.links).filter(l=>resolvePassage(i,l.target)).length,9);
+	assert.equal(planTargets(i,rebuilt,i.activePlan).get("x")?.messageId,"ten");
+});
+
+test("07.15 stale undo after appended teaching cannot restore an earlier snapshot",()=>{
+	const chat=chatStore.createChat("undo");
+	chatStore.saveMessages(chat.id,log);
+	const r=chatStore.getChat(chat.id)!.learningOutline!.rows[0]!;
+	assert.ok(updateLearningOutline(chat.id,0,{type:"save",id:r.id,title:"我的目录",chapter:r.chapter}));
+	chatStore.saveMessages(chat.id,[...log,...at("added","geo","晚到的新课")]);
+	assert.equal(updateLearningOutline(chat.id,1,{type:"undo"}),undefined);
+	assert.equal(chatStore.getChat(chat.id)!.learningOutline!.rows[0]!.links.at(-1)!.target.messageId,"added");
+});
+
+test("07.04–12 chapter headings stay separate from movable sections; explicit repairs and unbinding persist",()=>{
+	const msg=[...plan("a",base),
+		...at("chapter","intro","全章",{chapter:"第一章",kind:"chapter-plan"}),
+		...at("x","geo","单粒子建模",{chapter:"第1章",kind:"lesson",section:"§3 散射"}),
+		...at("y","other","测量与验证",{chapter:"第一章",kind:"lesson",section:"§4 实验"}),
+		...plan("b",{geo:"10.1 热力学系统"}),...at("z","geo","新书")];
+	const i=indexLearning(msg),o=accumulateOutline(undefined,i);
+	const [head,a,b,c]=o.rows as [typeof o.rows[number],typeof o.rows[number],typeof o.rows[number],typeof o.rows[number]];
+	assert.equal(chapterScope(a),chapterScope(head));
+	assert.equal(chapterScope(a),chapterScope(b));
+	assert.equal(editOutline(o,i,{type:"move",id:a.id,by:-1},"r"),undefined);
+	assert.equal(editOutline(o,i,{type:"move",id:b.id,by:1},"r"),undefined);
+	assert.equal(editOutline(o,i,{type:"merge",id:a.id,into:head.id},"r"),undefined);
+	assert.equal(editOutline(o,i,{type:"arrange",links:[a.links[0]!.id],into:head.id},"r"),undefined);
+	const after=editOutline(o,i,{type:"place",id:a.id,into:b.id,after:true},"r")!;
+	assert.deepEqual(after.rows.map(r=>r.id),[head.id,b.id,a.id,c.id]);
+	const last=editOutline(o,i,{type:"chapter",id:a.id,into:c.id,after:true},"r")!;
+	assert.deepEqual(last.rows.map(r=>r.id),[c.id,head.id,a.id,b.id]);
+	const fix={type:"save" as const,id:a.id,title:a.title,chapter:a.chapter,linkId:a.links[0]!.id};
+	assert.equal(editOutline(o,i,{...fix,planId:"missing",nodeId:"geo"},"r"),undefined);
+	const clean=editOutline(o,i,{...fix,detachNode:true},"r")!;
+	assert.equal(planTargets(i,clean,i.plans[0]).has("geo"),false);
+	const rebind=editOutline(clean,i,{...fix,planId:i.plans[0]!.id,nodeId:"angle"},"r")!;
+	const reopened=accumulateOutline(JSON.parse(JSON.stringify(rebind)),i);
+	assert.equal(planTargets(i,reopened,i.plans[0]).get("angle")?.messageId,"x");
+	assert.equal(planTargets(i,reopened,i.activePlan).get("geo")?.messageId,"z");
+	assert.equal(sectionPlan(reopened.rows[1]!),undefined);
+	assert.equal(i.current,c.links[0]!.id);
 });

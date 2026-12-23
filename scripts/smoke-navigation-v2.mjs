@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { connect } from "puppeteer-core";
+import { exerciseDirectory, makeExercise } from "./navigation-interactions.mjs";
+const actions=process.argv.includes("--actions");
 
 const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]);
 fs.mkdirSync(out, {recursive:true});
@@ -42,6 +44,9 @@ function lesson(nodeId,id,body,meta={}) {
 }
 user("我已预习，请先给我本章的学习路线。");
 tool("probe_done",{},{});
+if (actions) {
+	makeExercise({lesson,plan,tool,user});
+} else {
 plan({model:"第1章 §2 卢瑟福模型的提出",scatter:"第1章 §3 卢瑟福散射公式",verify:"第1章 §4 实验验证"},"new");
 lesson("model","chapter","# 第1章 · 章节学习计划\n\n从原子核模型出发，推导微分散射截面，再讨论实验验证。",{kind:"chapter-plan",chapter:"第1章",title:"章节学习计划"});
 user("进入第二节。");
@@ -60,15 +65,18 @@ for (const [id,desc] of Object.entries({ratio:"列出确实保持不变的实验
 	user("继续。");
 }
 for(let j=0;j<16;j++){say("more"+j,"补充讨论 · "+(j+1)+"\n\n这里的条件是薄靶近似。");user("继续。");}
+}
 chatStore.saveMessages(chat.id,messages);
 const read=()=>JSON.parse(fs.readFileSync(file,"utf8"));
 const original=read();
+if(!actions) {
 const rows=original.learningOutline.rows;
 const section=rows.find(r=>r.links.some(l=>l.nodeId==="scatter"));
 const additions=section.links.splice(-3).map(l=>({id:l.id,title:nodes[l.nodeId],chapter:"未标明章节",links:[l]}));
 const legacy={version:1,revision:9,rows:[...rows,...additions].map(({id,title,chapter,links})=>({id,title,chapter,
 	links:links.map(({id,planId,nodeId,target})=>({id,planId,nodeId,target}))}))};
 fs.writeFileSync(file,JSON.stringify({...original,learningOutline:legacy},null,"\t"));
+}
 const before=fs.readFileSync(file);
 const demo=path.join(out,"demo-profile","data","chats");
 fs.mkdirSync(demo,{recursive:true});
@@ -105,8 +113,11 @@ for(let round=0;round<2;round++) {
 		const dir='[data-testid="outline-chip"]',head='[data-testid="section-title"]',unit='[data-testid="lesson-title"]';
 		await page.waitForSelector(dir);await delay(1200);
 		await click(dir);await page.waitForSelector(head);
-		assert.doesNotMatch(await page.$eval('aside[aria-label="学习目录"]',e=>e.textContent),/未标明章节|讲解 [1-9]/);
-		if(!round){
+		assert.doesNotMatch(await page.$eval('aside[aria-label="学习目录"]',e=>e.textContent),/未标明章节/);
+		for (const label of await page.$$eval(unit,els=>els.map(e=>e.textContent.trim()))) assert.doesNotMatch(label,/^讲解 [1-9]/);
+		if(actions){
+			await exerciseDirectory({page,round,click,act,land,shot,dir,head,unit,read,before,file,writes,until});
+		}else if(!round){
 			await act("第1章");await land("chapter");await click(dir);
 			await act("§3 卢瑟福散射公式",head);await land("overview");await shot("02-plan");
 			await click(dir);await shot("01-restored");await act("速度积分与散射角",unit);await land("angle");

@@ -63,6 +63,9 @@ const heading = (description: string) => Type.Optional(Type.String({ minLength: 
 const chapter = heading("Stable textbook chapter, e.g. 第1章. Omit if unknown.");
 const textbookPlan = Type.Object({
 	...planInitInput.properties, chapter,
+	book: heading("Verified textbook title. Keep it stable across chapter revisions."),
+	edition: heading("Verified edition or volume. Omit if unknown."),
+	reason: heading("Reason for a structural revision, in the learner's language."),
 	change: Type.Optional(Type.Union([Type.Literal("new"), Type.Literal("revise")])),
 });
 const positionInput = Type.Object({
@@ -102,7 +105,7 @@ export function planTools(ctx: PlanToolContext, textbook = false): Record<string
 			parameters: textbook ? textbookPlan : planInitInput,
 			execute: serverExecute("plan_init", textbook ? textbookPlan : planInitInput, async input => {
 				const { mermaid } = input;
-				const { chapter, change } = input as PlanLocation;
+				const { chapter, change, book, edition, reason } = input as PlanLocation;
 				const { chatId, chatStore } = ctx;
 				const record = chatStore.getChat(chatId);
 				if (!record) return { ok: false, error: `Chat not found: ${chatId}` };
@@ -129,7 +132,10 @@ export function planTools(ctx: PlanToolContext, textbook = false): Record<string
 							nodeIds: next.nodes.map((n) => n.id),
 							reminder: PLAN_NODE_IDS_REMINDER,
 						}),
-						details: { ok: true, tree: next, ...(textbook && chapter && { chapter }), ...(textbook && change && { change }) },
+						details: { ok: true, tree: next, ...(textbook && {
+							...(chapter && { chapter }), ...(change && { change }), ...(book && { book }),
+							...(edition && { edition }), ...(reason && { reason }),
+						}) },
 					};
 				} catch (err) {
 					if (err instanceof PlanTreeError) return { ok: false, error: err.message };
