@@ -9,7 +9,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { connect } from "puppeteer-core";
 
 const [exeArg, outputArg, edition, upgradeArg] = process.argv.slice(2);
-assert.ok(exeArg && outputArg && ["0.8.0", "0.8.1", "0.8.2", "0.9.1", "0.9.2", "0.9.3", "0.9.4"].includes(edition));
+const outlineEditions = ["0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5"];
+const hasOutline = outlineEditions.includes(edition);
+assert.ok(exeArg && outputArg && (hasOutline || ["0.8.0", "0.8.1", "0.8.2"].includes(edition)));
+const navigation = edition === "0.9.5" || !!process.env.LH_EXPECT_NAV_V2;
 const personalByDefault = edition !== "0.8.0";
 const exe = path.resolve(exeArg);
 const output = path.resolve(outputArg);
@@ -60,7 +63,6 @@ function reply(body, choice, res) {
 }
 function teacherReply(messages) {
 	const called = name => messages.some(m => m.tool_calls?.some(call => call.function?.name === name));
-	const navigation = !!process.env.LH_EXPECT_NAV_V2;
 	if (!called("plan_init")) return { tool: "plan_init", args: { mermaid: "graph TD\nvelocity[速度] --> distance[位移]",
 		...(navigation && {chapter:"第1章",change:"new",book:"合成力学",edition:"演示版"}) } };
 	if (navigation && step === "teach") {
@@ -126,7 +128,7 @@ const mock = http.createServer(async (req, res) => {
 			if (role === "prober") assert.match(descriptions.probe_done.description, /direct teaching request is sufficient/);
 			if (role === "teacher") {
 				assert.ok(names.includes("lesson_position"));
-				if (process.env.LH_EXPECT_NAV_V2) {
+				if (navigation) {
 					assert.match(system, /教材教学 V2\.3/);
 					assert.match(JSON.stringify(descriptions.lesson_position.parameters), /section-plan/);
 					assert.match(JSON.stringify(descriptions.plan_init.parameters), /revise/);
@@ -136,7 +138,7 @@ const mock = http.createServer(async (req, res) => {
 				assert.match(system, /明确整卷提交后才按原标准集中批改/);
 			}
 			if (role === "practice") {
-				if (process.env.LH_EXPECT_NAV_V2) assert.doesNotMatch(system, /教材教学 V2\.3/);
+				if (navigation) assert.doesNotMatch(system, /教材教学 V2\.3/);
 				assert.match(system, /H1 .*H2 .*H3 .*H4 /);
 				assert.match(descriptions.conclude.description, /agrees to close/);
 				assert.match(JSON.stringify(descriptions.conclude.parameters), /"H1"/);
@@ -274,10 +276,10 @@ try {
 		const lesson = await send(teach, "teach", "我已预习，请直接讲恒力模型的速度推导，先讲第一阶段。", "teacher", record =>
 			record.messages.some(m => m.role === "toolResult" && m.toolName === (personalByDefault ? "lesson_position" : "plan_init") && m.details?.ok !== false));
 		assert.ok(lesson.messages.some(m => m.role === "toolResult" && m.toolName === "probe_done" && m.details?.ok === true));
-		if (["0.9.1", "0.9.2", "0.9.3", "0.9.4"].includes(edition)) {
-			const first = lesson.learningOutline.rows[process.env.LH_EXPECT_NAV_V2 ? 1 : 0];
-			assert.equal(first.title, process.env.LH_EXPECT_NAV_V2 ? "§1 运动" : "速度");
-			if (process.env.LH_EXPECT_NAV_V2) {
+		if (hasOutline) {
+			const first = lesson.learningOutline.rows[navigation ? 1 : 0];
+			assert.equal(first.title, navigation ? "§1 运动" : "速度");
+			if (navigation) {
 				assert.equal(first.chapter, "第1章");
 				assert.equal(first.book, "合成力学");
 				assert.equal(first.edition, "演示版");
@@ -293,7 +295,7 @@ try {
 		}
 		const practice = await create("practice", "空白档案练习验收");
 		await send(practice, "practice", "竖直上抛小球，初速度 v，求最高点。", "practice");
-		if (["0.9.2", "0.9.3", "0.9.4"].includes(edition)) {
+		if (hasOutline && edition !== "0.9.1") {
 			// Hold one real UI submission at the local mock. Switching away and
 			// back must reattach without submitting, stopping or duplicating it.
 			step = "switch";
@@ -348,7 +350,7 @@ try {
 			const requests = () => captured.filter(e => e.step === "load" && e.role === "teacher").length;
 			await load.checkLoad(page, page.url(), fixture, () => until(requests, "load start", 15000), finishLoad, requests);
 		}
-		if (!personalByDefault || ["0.9.1", "0.9.2", "0.9.3", "0.9.4"].includes(edition)) {
+		if (!personalByDefault || hasOutline) {
 			await checked("/api/settings/prompts/prober/10-probe-doctrine.md", "PUT", { text: legacy });
 			await checked("/api/settings/agent", "PUT", { prompts: { "prober/10-probe-doctrine.md": true } });
 			await checked("/api/settings/general", "PUT", { autoUpdate: false });

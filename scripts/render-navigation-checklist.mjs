@@ -37,7 +37,7 @@ const images=[
 	["24-natural-plan","只说“开始学习第三节”后的计划"],["25-natural-lesson","同一轮独立的首讲开头"],
 ];
 fs.mkdirSync(dest,{recursive:true});
-for(const f of [tasks,evidence,"navigation-v2.md"])fs.copyFileSync(path.join(docs,f),path.join(dest,f));
+for(const f of [tasks,evidence,"navigation-v2.md","release-0.9.5.md"])fs.copyFileSync(path.join(docs,f),path.join(dest,f));
 const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>学习导航 V2.0 · 开发与验收</title>
 <style>
