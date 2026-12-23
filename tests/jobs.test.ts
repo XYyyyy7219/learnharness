@@ -1091,6 +1091,30 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(jobStore.getJob(jobId)!.status, "done");
 	});
 
+	it("a late background result cannot start teaching after the section plan; the next learner turn receives it once", async () => {
+		const { chatId, jobId, steer } = setup();
+		let fired = 0;
+		setTurnRunner(async () => { fired++; return 200; });
+		const loc = { nodeId: "test", kind: "section-plan", chapter: "第1章", section: "§4 实验", title: "实验计划" };
+		const history = nativeToolMessages("开始下一节吧", "lesson_position", "route", loc);
+		const receipt = history[2]!;
+		assert.equal(receipt.role, "toolResult");
+		receipt.details = { ok: true, ...loc, pauseAfterPlan: true };
+		history.push({ ...fauxAssistantMessage("## 第1章 §4｜小节学习计划\n先看实验，再看误差。"), id: "route-text" });
+		chatStore.saveMessages(chatId, history);
+		const delivery = deliverJobResult(steer);
+		await delay(1200);
+		assert.equal(fired, 0);
+		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
+		const after = [...history, { id: "u2", role: "user", content: "继续", timestamp: 2 } as const];
+		chatStore.saveMessages(chatId, after);
+		settleSteers(chatId, after);
+		await waitFor(() => fired > 0, 8000, "release after continuation");
+		await delivery;
+		assert.equal(fired, 1);
+		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "delivered");
+	});
+
 	for (const pause of ["dismissal", "question recovery"] as const) it(`the ${pause} pause holds deliveries until the user's next turn settles`, async () => {
 		const { chatId, jobId, steer } = setup();
 		let fired = 0;

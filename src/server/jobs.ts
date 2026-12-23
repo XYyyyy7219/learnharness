@@ -68,7 +68,7 @@ import {
 	type SteerMessage,
 } from "../core/contracts.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
-import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
+import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, endsInSectionPlan, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
@@ -597,7 +597,10 @@ async function pump(chatId: string): Promise<void> {
 			// derived from the tail, so any user message un-holds by construction.
 			// An interrupted question-recovery request also waits for explicit
 			// input; a queued job must not restart its replacement turn.
-			if (endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
+			// Late diagrams/readers are delivered with the next learner turn.
+			// Their completion cannot authorize the first lesson after a plan.
+			if (endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) ||
+				endsInSectionPlan(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
 				parked = true;
 				return;
 			}

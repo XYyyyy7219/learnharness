@@ -37,6 +37,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
+import { confirmedLessonPositions } from "./contracts/plan.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
@@ -1107,6 +1108,35 @@ export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
 		nativeInputCause(message, messages.slice(0, concludedAt + 1 + index)) === "learner");
 }
 
+/** Hold automatic wakes for a delivered V2.4 route. Use the native receipt,
+ * its own call and actual prose, never a UI fold, node title or plan graph.
+ * Ordinary questions after the plan still get their own foreground turn. */
+export function endsInSectionPlan(messages: readonly LhMessage[]) {
+	const tail = messages.slice(messages.findLastIndex(m => m.role === "user") + 1);
+	const receipt = tail.findLastIndex(m => m.role === "toolResult" && !m.isError && m.toolName === "lesson_position"
+		&& (m.details as { pauseAfterPlan?: boolean } | undefined)?.pauseAfterPlan === true);
+	if (receipt < 0) return false;
+	const result = tail[receipt]!;
+	if (result.role !== "toolResult") return false;
+	const details = result.details as { kind?: string; nodeId?: string } | undefined;
+	if (details?.kind !== "section-plan" || !details.nodeId) return false;
+	const calls = confirmedLessonPositions(tail, true);
+	const origin = tail.slice(0, receipt).findLast(m => m.role === "assistant");
+	if (origin?.role !== "assistant" || !origin.content.some(b => b.type === "toolCall" && b.id === result.toolCallId
+		&& b.arguments.kind === "section-plan" && calls.get(b) === details.nodeId)) return false;
+	const failed = failedOutputCallIds(tail);
+	return tail.slice(receipt + 1).some(m => m.role === "assistant" && (m.stopReason === "stop" || m.stopReason === "toolUse")
+		&& userFacingTextOf(m.content, failed).length > 0);
+}
+
+/** A successful section-source dispatch deliberately yields to the job
+ * delivery pump. The client must not mistake its tool receipt for a crash. */
+export function sectionReadJob(message: AgentMessage): string | undefined {
+	if (message.role !== "toolResult" || message.toolName !== "pdf" || message.isError) return;
+	const data = message.details as { jobId?: unknown; waitForSectionPages?: boolean } | undefined;
+	if (data?.waitForSectionPages && typeof data.jobId === "string" && data.jobId) return data.jobId;
+}
+
 export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const messages = tailIgnoringNeutralMarkers(record);
 	if (pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable")) return false;
@@ -1127,7 +1157,9 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const content = (owner as { content?: unknown }).content;
 	if (!Array.isArray(content)) return false;
 	const results = messages.slice(start).filter((m): m is LhMessage & ToolResultMessage => m.role === "toolResult");
-	if (probeHandoffOwed(messages)) return false;
+	if (probeHandoffOwed(messages) || endsInSectionPlan(messages)) return false;
+	if (results.some(result => sectionReadJob(result) && content.some(call =>
+		call.type === "toolCall" && call.name === "pdf" && call.id === result.toolCallId))) return false;
 	// PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
 	// owes nothing — terminate:true ended that turn DELIBERATELY (the
 	// learner's next thinking submission is the next turn), and unlike a

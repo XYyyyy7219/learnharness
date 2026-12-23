@@ -465,7 +465,7 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx, textbook),
 			...(textbook ? { read_learning_history: learningHistoryTool(ctx) } : {}),
-			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }, textbook),
 		},
 		withoutMechanics(enabled),
 		),

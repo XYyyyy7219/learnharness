@@ -81,7 +81,7 @@ export function planTools(ctx: PlanToolContext, textbook = false): Record<string
 			lesson_position: {
 				name: "lesson_position",
 				label: "Lesson position",
-				description: "Before each textbook plan or teaching unit, identify its existing node, chapter, section, kind and title. Follow immediately with that visible passage. No assessment or extra question.",
+				description: "Before each textbook plan or unit provide nodeId, chapter, section, kind and title. For a new section use section-plan first. Deliver the visible plan only and stop until the learner says 继续. Never batch a plan with its lesson. A chapter-plan is not a section-plan. No extra question.",
 				parameters: positionInput,
 				executionMode: "sequential" as const,
 				execute: serverExecute("lesson_position", positionInput, async ({ nodeId, chapter, section, title, kind }) => {

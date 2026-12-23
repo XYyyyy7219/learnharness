@@ -266,6 +266,8 @@ export interface VisualResult {
  *  citations (user-decided: rendered images never leave the sub-agent's
  *  context; the teacher gets text). */
 export interface PdfToolInput {
+	/** Optional in textbook teaching. Existing PDF requests are unchanged. */
+	purpose?: "section-plan" | "reference";
 	/** Path to the learner's PDF (relative or absolute). */
 	path: string;
 	/** What the teacher needs from the document — focuses the brief. */
@@ -384,13 +386,13 @@ function steerText(kind: JobKind, result: JobResult): string {
 				(result as DemoResult).notes ?? "unknown reason"
 			}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.`;
 		if (kind === "pdf")
-			return `${(result as PdfResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
+			return `${(result as PdfResult).brief}\n\nPlease flag the gap and name the missing pages. Do not teach a new section from unverified material.`;
 		return `The figure could not be made: ${(result as VisualResult).notes ?? "unknown reason"}. Fall back to prose or mermaid, or re-call visual with a tighter brief.`;
 	}
 	if (kind === "research")
 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
 	if (kind === "pdf")
-		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
+		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Use it for the learner's original request. This is not permission to start teaching after a plan. Cite pages when used:\n\n${(result as PdfResult).brief}`;
 	if (kind === "demo")
 		return `The demo "${(result as DemoResult).title}" is built, headlessly tested, and rendered in the lesson. Builder notes: ${
 			(result as DemoResult).notes ?? "(none)"
@@ -469,7 +471,7 @@ function abortText(kind: JobKind): string {
 	if (kind === "demo")
 		return "The demo job was aborted by the learner — no demo is coming. Acknowledge it in one line and teach the topic in prose instead (a re-dispatch is fine if the learner wants it).";
 	if (kind === "pdf")
-		return "The PDF reading job was aborted by the learner — no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
+		return "The PDF reading job was aborted by the learner. No brief is coming. Acknowledge the missing material briefly. Do not proceed into an unverified new section.";
 	return "The figure job was aborted by the learner — no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";
 }
 
@@ -485,7 +487,7 @@ function abortText(kind: JobKind): string {
 
 export function buildProbeHandoffSteer(chatId: string, textbook = false): SteerMessage {
 	const steer = newHandoffMessage(chatId);
-	if (textbook) steer.content = "接续学习者最近的实际请求、教材位置和已有作答。按当前学习模式进入预习、讲授、测评或解题；学习者已要求直接讲时当轮开始。";
+	if (textbook) steer.content = "接续学习者最近的实际请求、教材位置和已有作答。新小节默认只给核实过的小节计划，等学生继续。仅在明确要求直接讲时按教材规则当轮开始。交接不等于学生说继续。独立解题与原节续课照常。";
 	return steer;
 }
 

@@ -13,8 +13,8 @@ import { resolveSourcePath } from "./fs-shared.ts";
  * protocol). SERVER-EXECUTED: each call creates the job record, fires the
  * background runner (via the injected spawn seam — the agent layer never
  * imports one), and resolves IMMEDIATELY with a fire-and-forget ack. The
- * teacher's turn does NOT end at the call; the result arrives later as a
- * steer message that wakes the teacher in a new turn. See contracts.ts
+ * teacher usually continues. For a new section that needs source pages,
+ * the teaching loop yields to the existing completion steer. See contracts.ts
  * "THE ASYNC PROTOCOL".
  */
 
@@ -91,6 +91,13 @@ export const pdfInputSchema = Type.Object({
 	}),
 });
 
+const textbookPdfInput = Type.Object({
+	...pdfInputSchema.properties,
+	purpose: Type.Optional(Type.Union([Type.Literal("section-plan"), Type.Literal("reference")], {
+		description: "Use section-plan when verifying pages for a new textbook section before its plan. Otherwise use reference.",
+	})),
+});
+
 /**
  * The per-call dispatch: create the job (idempotent by toolCallId), fire the
  * runner, and return the ack. Shared by all three tools — only kind differs.
@@ -101,11 +108,13 @@ function dispatch(
 	toolCallId: string,
 	ack: string,
 	input: ResearchInput | DemoInput | VisualInput | PdfInput,
-): string {
+	textbookPdf = false,
+) {
 	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
 	const job = existing ?? ctx.jobStore.createJob({ kind, chatId: ctx.chatId, toolCallId, input });
 	if (!existing) ctx.spawn(job, input);
-	return `Dispatched (job ${job.id}). ${ack}`;
+	const text = `Dispatched (job ${job.id}). ${ack}`;
+	return textbookPdf ? { text, details: { jobId: job.id } } : text;
 }
 
 const RESEARCH_ACK =
@@ -118,8 +127,9 @@ const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
 const PDF_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
+	"Background PDF request accepted (fire-and-forget). This receipt contains no page evidence. " +
+	"The document brief will arrive separately. Cite its pages when available. Do not poll.";
+const SECTION_PDF_ACK = "教材原页正在核实。本轮到此结束。实际简报返回后按学生原要求先给小节计划，不提前讲解。";
 
 const RESEARCH_DESCRIPTION =
 	"Dispatch a background web-research agent: fact verification, current data, or niche specifics you are not certain about. " +
@@ -167,7 +177,7 @@ async function checkPdfPath(absolute: string): Promise<void> {
  * Research remains available without a search-provider key; the role's
  * existing user-toggle filtering still applies outside this registry.
  */
-export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
+export function jobTools(ctx: JobToolContext, textbook = false): Record<string, AgentTool<any>> {
 	return {
 		research: {
 			name: "research",
@@ -207,9 +217,11 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 		pdf: {
 			name: "pdf",
 			label: "pdf",
-			description: PDF_DESCRIPTION,
-			parameters: pdfInputSchema,
-			execute: serverExecute("pdf", pdfInputSchema, async (input, { toolCallId, signal }) => {
+			description: textbook
+				? "Read a local textbook PDF in the background. Use purpose=section-plan to verify a new section before planning. End this turn on dispatch; the brief resumes planning, not teaching. For independent lookups use reference. Use ls to discover allowed paths."
+				: PDF_DESCRIPTION,
+			parameters: textbook ? textbookPdfInput : pdfInputSchema,
+			execute: serverExecute("pdf", textbookPdfInput, async (input, { toolCallId, signal }) => {
 				// Admission uses the current boundary; the queued reader checks
 				// again at job start. Preserve raw args/history and replay IDs.
 				// A missing file or a folder fails the CALL, like visual's PDF
@@ -217,7 +229,7 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 				// path is trimmed as the job runner trims it.
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) await checkPdfPath(resolveSourcePath(input.path.trim()));
 				signal?.throwIfAborted();
-				return dispatch(ctx, "pdf", toolCallId, PDF_ACK, input);
+				return dispatch(ctx, "pdf", toolCallId, textbook && input.purpose === "section-plan" ? SECTION_PDF_ACK : PDF_ACK, input, textbook);
 			}),
 		},
 	};

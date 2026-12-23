@@ -129,7 +129,7 @@ const mock = http.createServer(async (req, res) => {
 			if (role === "teacher") {
 				assert.ok(names.includes("lesson_position"));
 				if (navigation) {
-					assert.match(system, /教材教学 V2\.3/);
+					assert.match(system, /教材教学 V2\.4/);
 					assert.match(JSON.stringify(descriptions.lesson_position.parameters), /section-plan/);
 					assert.match(JSON.stringify(descriptions.plan_init.parameters), /revise/);
 				}
@@ -138,7 +138,7 @@ const mock = http.createServer(async (req, res) => {
 				assert.match(system, /明确整卷提交后才按原标准集中批改/);
 			}
 			if (role === "practice") {
-				if (navigation) assert.doesNotMatch(system, /教材教学 V2\.3/);
+				if (navigation) assert.doesNotMatch(system, /教材教学 V2\./);
 				assert.match(system, /H1 .*H2 .*H3 .*H4 /);
 				assert.match(descriptions.conclude.description, /agrees to close/);
 				assert.match(JSON.stringify(descriptions.conclude.parameters), /"H1"/);
@@ -199,7 +199,7 @@ mock.listen(0, "127.0.0.1");
 await once(mock, "listening");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(LH_|ELECTRON_RUN_AS_NODE|OPENAI_|ANTHROPIC_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)/i.test(key)));
 env.LH_UPDATE_FEED = "http://127.0.0.1:1/";
-const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0", ...(load ? ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"] : [])],
+const child = spawn(exe, ["--user-data-dir=" + profile, "--remote-debugging-port=0", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
 	{ cwd: path.dirname(exe), env, windowsHide: true, stdio: "ignore" });
 const exit = once(child, "exit");
 let browser;
@@ -211,6 +211,7 @@ try {
 	}, "waiting for desktop debugging endpoint");
 	browser = await connect({ browserWSEndpoint: endpoint, defaultViewport: null });
 	const page = await until(async () => (await browser.pages()).find(p => p.url().startsWith("http://127.0.0.1:")), "waiting for desktop window");
+	await (await page.createCDPSession()).send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	const api = (route, method = "GET", body, headers) => page.evaluate(async request => {
 		const response = await fetch(request.route, {
 			method: request.method,

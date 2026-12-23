@@ -163,15 +163,15 @@ test("reorder, split, merge, hide and undo survive a reopen without touching tea
 	assert.equal(resolvePassage(changed,sectionPlan(accumulateOutline(merged,changed).rows[0]!)?.target),undefined);
 });
 
-test("teacher has V2.3 with an enabled existing personal slot, Practice does not",async()=>{
+test("teacher has V2.4 with an enabled existing personal slot, Practice does not",async()=>{
 	const {composeInstructions}=await import("../src/agent/teacher-agent.ts");
 	fs.mkdirSync(path.join(scratch,"prompts","teacher"),{recursive:true});
 	fs.writeFileSync(path.join(scratch,"prompts","teacher","10-planning.md"),"自定规划要求");
 	const system=composeInstructions("teacher",{"teacher/10-planning.md":true});
 	assert.match(system,/自定规划要求/);
-	assert.match(system,/教材教学 V2\.3/);
+	assert.match(system,/教材教学 V2\.4/);
 	assert.match(system,/section-plan/);
-	assert.doesNotMatch(composeInstructions("practice",{}),/教材教学 V2\.3/);
+	assert.doesNotMatch(composeInstructions("practice",{}),/教材教学 V2\./);
 });
 
 test("03.01-09 textbook editions isolate reused chapter names, teaching numbers never trump explicit §3",()=>{

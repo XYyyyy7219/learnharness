@@ -1396,11 +1396,16 @@ it("explain tool call persists as a pending part; the free-text answer reveals t
 	assert.equal(out.committed, EXPLAIN_INPUT.correctAnswer, "the commitment snapshots into the answer record");
 	assert.equal(out.explanation, undefined, "no explanation remnant — one committed field (owner 2026-09-27)");
 
-	// The model's continuation saw the answer JSON (fork 1: the answer IS
-	// the call's tool result) — his text AND the commitment snapshot ride it.
+	// Verify the actual messages, not a word anywhere in the system prompt.
+	// The original call carries the commitment. The compact learner result
+	// need not repeat it (see compactAnswerForModel).
 	const seen = calls[1]!.join("\n");
 	assert.match(seen, /It stays near the Sun\./);
-	assert.match(seen, /committed/);
+	const blocks = calls[1]!.flatMap(raw => JSON.parse(raw));
+	const pose = blocks.find(block => block?.type === "toolCall" && block.name === "explain");
+	assert.equal(pose?.arguments.correctAnswer, EXPLAIN_INPUT.correctAnswer);
+	const response = blocks.find(block => block?.type === "text" && block.text.includes("It stays near the Sun."));
+	assert.equal(JSON.parse(response.text).kind, "explain");
 	assert.match(seen, /small angular separation/);
 	assert.ok(!/"explanation"/.test(seen), "the answer record carries no explanation field");
 	assert.equal(danglingQuestionOf(saved2.messages), null, "no pending question remains");
