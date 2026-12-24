@@ -9,10 +9,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { connect } from "puppeteer-core";
 
 const [exeArg, outputArg, edition, upgradeArg] = process.argv.slice(2);
-const outlineEditions = ["0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5"];
+const outlineEditions = ["0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "0.9.6"];
 const hasOutline = outlineEditions.includes(edition);
 assert.ok(exeArg && outputArg && (hasOutline || ["0.8.0", "0.8.1", "0.8.2"].includes(edition)));
-const navigation = edition === "0.9.5" || !!process.env.LH_EXPECT_NAV_V2;
+const navigation = edition === "0.9.5" || edition === "0.9.6" || !!process.env.LH_EXPECT_NAV_V2;
 const personalByDefault = edition !== "0.8.0";
 const exe = path.resolve(exeArg);
 const output = path.resolve(outputArg);

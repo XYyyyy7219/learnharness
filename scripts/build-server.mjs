@@ -100,6 +100,21 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 	}
 }
 
+// On Windows the plugin scan can trace the two checked-in demo assets.
+// Prune only those files and empty parents. Any other tests still fail below.
+const fixturePath = ["tests", "fixtures", "registered-page-window-demo", "dist"];
+const fixtureDirs = fixturePath.map((_, i) => path.join(STANDALONE, ...fixturePath.slice(0, i + 1)));
+if (fixtureDirs.every(dir => exists(dir) && fs.lstatSync(dir).isDirectory())) {
+	for (const name of ["main.js", "manifest.json"]) {
+		const file = path.join(fixtureDirs.at(-1), name);
+		if (exists(file) && fs.lstatSync(file).isFile()) fs.unlinkSync(file);
+	}
+	for (const dir of fixtureDirs.reverse()) {
+		if (fs.readdirSync(dir).length) break;
+		fs.rmdirSync(dir);
+	}
+}
+
 // A dynamic path can widen Turbopack's trace to the entire repository (#1206).
 // These repo-root entries are not runtime assets: application code is bundled
 // in .next, the desktop shell ships separately, and authoring docs have their

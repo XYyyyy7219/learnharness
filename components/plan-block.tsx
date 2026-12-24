@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
@@ -18,12 +18,15 @@ import {
 	type LayoutNode,
 	type PlanLayout,
 } from "@/components/plan-layout";
-import type { PlanBlockData, PlanNodeStatus, PlanTree } from "@/src/core";
+import type { PlanBlockData, PlanNodeStatus, PlanTree, PluginSurfaceTarget } from "@/src/core";
 import { derivedNodeStatus, derivePlanStatuses, readLessonTree } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
+import { createDockablePageWidget, PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./dockable-page-widget";
+import { findSurfaceBoundary } from "./plugin-surface-targets";
+import { NATIVE_PLAN_IDENTITY } from "./session-plan-opening";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -622,7 +625,7 @@ function edgeChanges(old: PlanTree, next: PlanTree) {
 		...[...after].filter(([k]) => !before.has(k)).map(([,v]) => "新增先修 · " + v),
 	];
 }
-export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePlan, plans, onSelectPlan, focusNode, choices, onChoose }: {
+interface PlanPopupProps {
 	focusNode?: string;
 	choices?: Map<string, PlanLecture[]>;
 	onChoose?: (link: PlanLecture, directory: boolean) => void;
@@ -632,7 +635,45 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 	onSelectPlan?: (id?: string) => void;
 	onClose: () => void;
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
-	onFollowNode?: (href: string) => void;
+	onFollowNode?: (href: string, docked: boolean) => void;
+}
+
+/** A stable portal lets the host move the live React diagram without
+ * restarting its measurement, pointer handling, or pan/zoom state. */
+export function SessionPlanPopup({ pageTarget, onDockChange, restored = false, ...props }: PlanPopupProps & {
+	pageTarget: PluginSurfaceTarget;
+	restored?: boolean;
+	onDockChange(docked: boolean): void;
+}) {
+	const { onClose } = props;
+	const [mount, setMount] = useState<{ target: HTMLElement; dock?: DockablePageWidget }>();
+	useLayoutEffect(() => {
+		const boundary = findSurfaceBoundary(pageTarget);
+		const original = boundary?.stack?.querySelector<HTMLElement>("[data-session-surface-mounts]");
+		if (!boundary || !original?.isConnected) return;
+		const doc = original.ownerDocument;
+		const opener = doc.activeElement;
+		const target = doc.createElement("div");
+		target.style.display = "contents";
+		const lifetime = new AbortController();
+		const dock = createDockablePageWidget({ boundary, target, original, signal: lifetime.signal,
+			opener: !restored && opener instanceof HTMLElement ? opener : null, title: () => "学习计划", close: onClose, report: console.error,
+			memory: { pinned: () => ({ id: NATIVE_PLAN_IDENTITY }), unpinned: () => undefined } });
+		const retire = () => { lifetime.abort(); dock?.dispose(); target.remove(); };
+		if (restored) {
+			const intent = boundary.rightPanel?.getLayout().entries.find(entry => entry.id[0] === NATIVE_PLAN_IDENTITY[0]);
+			if (!intent || !dock?.attachRestored(intent)) { retire(); return; }
+		} else original.append(target);
+		boundary.signal.addEventListener("abort", retire, { once: true });
+		setMount({ target, dock });
+		return () => { boundary.signal.removeEventListener("abort", retire); retire(); };
+	}, [pageTarget, onClose, restored]);
+	return mount ? createPortal(<PlanPopup key={props.activePlan?.id} {...props} dock={mount.dock} onDockChange={onDockChange} />, mount.target) : null;
+}
+
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePlan, plans, onSelectPlan, focusNode, choices, onChoose, dock, onDockChange }: PlanPopupProps & {
+	dock?: DockablePageWidget;
+	onDockChange?(docked: boolean): void;
 }) {
 	const tree = useMemo(() => activePlan?.tree ?? latestTree(messages), [messages, activePlan]);
 	const statuses = useMemo(
@@ -642,10 +683,16 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
 	const rootRef = useRef<HTMLDivElement>(null);
+	const docked = useWidgetDocked(dock);
 	const layer = usePageSurfaceLayer({
-		enabled: true, rootRef,
+		enabled: !docked, rootRef,
 		onClose: () => { onClose(); return "closed"; },
 	});
+
+	useLayoutEffect(() => {
+		onDockChange?.(docked);
+		dock?.restoreFocus(() => rootRef.current?.focus({ preventScroll: true }));
+	}, [dock, docked, onDockChange]);
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
 	// The full canvas owns pan and fit. The close and zoom overlays don't
@@ -675,6 +722,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 
 	const [view, setView] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
 	const userAdjustedRef = useRef(false);
+	const laidOutSize = useRef(size);
 	const atFloor = view.zoom <= fitZoom + 1e-9;
 	// The transition stays off until the FIRST fit has been applied — the
 	// popup paints at the fit directly instead of flying in from the initial
@@ -685,7 +733,16 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 		if (atFloor) userAdjustedRef.current = false;
 	}, [atFloor]);
 	useEffect(() => {
-		if (userAdjustedRef.current || !size.w || !size.h) return;
+		if (!size.w || !size.h) return;
+		const previous = laidOutSize.current;
+		laidOutSize.current = size;
+		if (userAdjustedRef.current) {
+			// Keep the same point under the viewport center. Retaining absolute
+			// translation could put an enlarged cover graph entirely off a tab.
+			const dx = (size.w - previous.w) / 2, dy = (size.h - previous.h) / 2;
+			if (dx || dy) setView(view => ({ ...view, x: view.x + dx, y: view.y + dy }));
+			return;
+		}
 		setView(fitGraphView(box, size, fitZoom));
 		// Enable the transition only AFTER the fit has painted: flipping
 		// settled in the SAME commit lets the browser animate from the
@@ -702,6 +759,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 		const viewport = viewportRef.current;
 		if (!frame || !viewport) return;
 		const onWheel = (e: WheelEvent) => {
+			if (e.target instanceof Node && !viewport.contains(e.target)) return;
 			e.preventDefault();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
@@ -773,7 +831,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 		const links = chosen && choices?.get(chosen)?.filter(l=>!toOutline || !l.hidden);
 		if (onChoose && chosen && links && links.length > 1) setPicking(chosen);
 		else if (onChoose && links && links[0]) onChoose(links[0], toOutline);
-		else if (!toOutline) onFollowNode(href);
+		else if (!toOutline) onFollowNode(href, docked);
 	};
 	const stepZoom = (factor: number) => {
 		userAdjustedRef.current = true;
@@ -801,19 +859,20 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, activePla
 	] : [];
 
 	return (
-		<InteractionLayerOwner.Provider value={layer.id}>
-		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
-			role="region" aria-label="完整计划"
-			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="关闭" binding="escape" side="left">{button}</Hint> }}>
-			{picking && onChoose && <div role="dialog" aria-label="选择讲解" className="absolute left-1/2 top-1/3 z-20 max-h-[50%] w-80 max-w-[90%] -translate-x-1/2 overflow-auto rounded-xl border bg-background p-3 text-sm shadow-xl">
+		<InteractionLayerOwner.Provider value={docked ? null : layer.id}>
+		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex} docked={docked}
+			role="region" aria-label="完整计划" tabIndex={dock ? -1 : undefined} className={dock ? "outline-none" : undefined}
+			cornerPin={!docked && dock ? <PageWidgetPin title="学习计划" dock={dock} corner /> : undefined}
+			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="关闭" binding="escape" side={dock ? "bottom" : "left"}>{button}</Hint> }}>
+			{picking && onChoose && <div role="dialog" aria-label="选择讲解" className="absolute left-1/2 top-1/3 z-30 max-h-[50%] w-80 max-w-[90%] -translate-x-1/2 overflow-auto rounded-xl border bg-background p-3 text-sm shadow-xl">
 				<button className="float-right px-2" onClick={() => setPicking(undefined)}>取消</button>
 				<b>{toOutline ? "在目录中显示" : "选择原始讲解"}</b>
 				{choices?.get(picking)?.filter(l=>!toOutline || !l.hidden).map((link,i) => <button key={link.id} className="mt-1 block w-full rounded p-2 text-left hover:bg-accent"
-					onClick={() => onChoose(link, toOutline)}>
+					onClick={() => { setPicking(undefined); onChoose(link, toOutline); }}>
 					{i+1} · {link.title || "原始讲解"}{link.hidden && "（已隐藏）"}
 				</button>)}
 			</div>}
-			{plans && plans.length > 0 && <div className="absolute left-3 top-3 z-10 flex max-w-[80%] flex-wrap items-start gap-1 text-xs">
+			{plans && plans.length > 0 && <div className="relative z-10 flex max-h-[38%] shrink-0 flex-wrap items-start gap-1 overflow-auto p-2 pr-20 text-xs">
 				{plans.length > 1 && <select aria-label="切换计划" className="max-w-full rounded-md border bg-background px-2 py-1.5"
 					value={activePlan?.id} onChange={e => onSelectPlan?.(e.target.value === plans.at(-1)?.id ? undefined : e.target.value)}>
 					{[...snapshots.values()].reverse().map(group => <optgroup key={group[0]!.id}

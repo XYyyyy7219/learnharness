@@ -153,7 +153,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			publishHighlights(ranges, index);
 			if (jump && current && !("row" in current)) {
 				const align = () => {
-					if (scope.contains(current.startContainer)) scrollSessionTarget(current, scope, scrollContextRef.current);
+					if (scope.contains(current.startContainer)) scrollSessionTarget(current, scope, scrollContextRef.current, { revealMathX: true });
 				};
 				align();
 				window.clearTimeout(settle);

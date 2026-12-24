@@ -14,7 +14,7 @@ interface Source {
 }
 
 export interface TextbookSurface {
-	readerPanel?: RefObject<HTMLDivElement | null>;
+	readerPanel?: RefObject<HTMLElement | null>;
 	openTextbook?: () => boolean;
 }
 

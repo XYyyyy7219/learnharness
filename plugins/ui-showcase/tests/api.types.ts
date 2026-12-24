@@ -15,7 +15,7 @@ type Assert<T extends true> = T;
 export type GalleryMountContract = Assert<Equal<typeof mountGallery,
   (root: HTMLElement, context: Pick<PluginFrontendContext, "ui">, signal: AbortSignal, panels: ShowcasePanels) => () => void>>;
 export type EveryShowcaseWidgetIsRequired = Assert<Equal<Exclude<keyof PluginUi, typeof REQUIRED_UI_METHODS[number]>,
-  "highlightCode" | "registerEditorTabHandler" | "openSessionSidePanel">>;
+  "highlightCode" | "registerEditorTabHandler" | "openSessionSidePanel" | "openFloatingWindow">>;
 export type LegacySessionPanelIsOptional = Assert<Equal<{} extends Pick<PluginUi, "openSessionSidePanel"> ? true : false, true>>;
 export type EditorTabIsOptionalForShowcase = Assert<Equal<PluginUi["registerEditorTabHandler"],
   (editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions) => { dispose(): void }>>;

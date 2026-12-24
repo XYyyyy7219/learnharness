@@ -1,11 +1,33 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PluginSessionSidePanelProps } from "@/src/core";
+import type { RightPanelState } from "./right-panel-state";
 
 const conversationMinimum = 360;
 const panelMinimum = 300;
 const handleWidth = 8;
+
+/** The native tab handles width, collapse and close. Keep the live PDF DOM
+ * mounted while a different tab is selected, including the file permission. */
+export function ReaderTab({ panel, title, children }: { panel: RightPanelState; title: string; children: ReactNode }) {
+	const [root, setRoot] = useState<HTMLElement | null>(null);
+	const [hidden, setHidden] = useState(false);
+	const snapshot = useSyncExternalStore(panel.subscribe, panel.getSnapshot, panel.getServerSnapshot);
+	const active = snapshot.entries.find(item => item.id === snapshot.active);
+	const expanded = snapshot.visible && !!root && active?.root.contains(root);
+	return <aside ref={setRoot} aria-label={title} data-session-plugin-panel="" data-plugin-shortcut-owner="pdf-reader"
+		data-pdf-tools-hidden={hidden || undefined} data-session-plugin-panel-expanded={expanded ? "" : undefined}
+		className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+		<div className="flex shrink-0 justify-end border-b px-2">
+			<button type="button" aria-expanded={!hidden} onClick={() => setHidden(value => !value)}
+				className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+				{hidden ? "展开工具栏" : "收起工具栏"}
+			</button>
+		</div>
+		<div className="min-h-0 flex-1 overflow-auto">{children}</div>
+	</aside>;
+}
 
 export function sidePanelWidth(width: number, ratio: number) {
 	const usable = width - handleWidth;

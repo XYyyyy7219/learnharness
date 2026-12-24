@@ -1,5 +1,6 @@
 import { NewSession } from "@/components/new-session";
-import { learningModesEnabled, readSettingsRecord } from "@/src/server";
+import { ComposerModelDisplay } from "@/components/model-picker";
+import { firstComposerModel, learningModesEnabled, readSettingsRecord } from "@/src/server";
 import { slotsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -23,10 +24,8 @@ export default async function NewSessionPage({
 	const { mode } = await searchParams;
 	const record = readSettingsRecord();
 	return (
-		<NewSession
-			initialConfigured={slotsConfigured(record?.models)}
-			textbook={learningModesEnabled(record?.agent?.prompts)}
-			mode={mode === "practice" ? "practice" : "teach"}
-		/>
+		<ComposerModelDisplay seed={firstComposerModel(record?.models)}>
+			<NewSession textbook={learningModesEnabled(record?.agent?.prompts)} initialConfigured={slotsConfigured(record?.models)} mode={mode === "practice" ? "practice" : "teach"} />
+		</ComposerModelDisplay>
 	);
 }

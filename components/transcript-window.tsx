@@ -162,7 +162,7 @@ export function HistoryRow({ view, readingKey, anchor, sourceId, text, children 
 	}, [view, visible, text, learner, heightKey, length]);
 	const estimate = Math.min(32000, (learner ? 52 : 38) + (learner ? 24 : 32) * Math.ceil(length / 44));
 	return <div ref={ref} id={anchor} data-reading-key={readingKey} data-source-message-id={sourceId}
-		data-transcript-row="" data-learner-passage={learner ? "" : undefined}
+		data-transcript-entry-text="" data-transcript-row="" data-learner-passage={learner ? "" : undefined}
 		data-testid={learner ? "user-message" : undefined} aria-busy={!visible || undefined}
 		className={learner ? "flow-root" : "lh-source-passage group is-assistant flex w-full flex-col gap-2"}>
 		{visible ? children() : <div data-pending-passage="" style={{ height: placeholder ?? view.height(heightKey, length, estimate) }} />}
@@ -189,7 +189,7 @@ export const TranscriptPassage = memo(function TranscriptPassage({
 	}, [pending, view, readingKey, length, streaming, text]);
 
 	return <div ref={ref} id={anchor} data-reading-key={readingKey} data-source-message-id={sourceId}
-		className="lh-source-passage" aria-busy={pending || undefined}>
+		className="lh-source-passage" data-transcript-entry-text="" aria-busy={pending || undefined}>
 		{pending ? <div data-pending-passage="" style={{ height: view.height(readingKey, length) }} />
 			: <MessageResponse plugins={streaming ? streamdownPlugins : view.plugins} streaming={streaming}>{text}</MessageResponse>}
 	</div>;

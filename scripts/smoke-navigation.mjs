@@ -17,6 +17,7 @@ const file = path.join(profile, "data", "chats", chat.id + ".json");
 const { buildSubagentSteer } = await import("../src/core/contracts/jobs.ts");
 const other = chatStore.createChat("会话切换 · 参照课");
 const messages = [];
+const workspace = process.env.LH_WORKSPACE_TEST === "1";
 const evidence = process.env.LH_EVIDENCE_TEST === "1";
 const text = text => ({ type: "text", text });
 function user(content) { messages.push({ id: "u" + messages.length, role: "user", timestamp: Date.now(), content }); }
@@ -68,6 +69,12 @@ for (let i = 0; i < 160; i++) {
 }
 user("进入下一章。");
 plan(["10.1 热力学系统", "10.2 平衡态", "10.3 温度"]);
+if (workspace) {
+	const step = {nodeId:"intro", kind:"section-plan", title:"10.1 热力学系统"};
+	tool("lesson_position", step, { ok:true, ...step });
+	say("sectionten", "## 10.1 热力学系统｜小节学习计划\n\n先确定研究对象，再讨论边界与能量。\n\n| 单元 | 目标 |\n|---|---|\n| 系统与环境 | 明确边界 |\n| 热与功 | 辨别过程 |");
+	user("继续");
+}
 teach("intro","ten","10.1 热力学系统","选定研究对象，并区分系统与外界。交换能量和物质的方式决定了边界条件。");
 for (let i = 0; i < 8; i++) { user("复习问题 " + (i + 1)); say("tail" + i,"可以先从系统边界入手，再判断是否有能量交换。"); }
 chatStore.saveMessages(chat.id, messages);
@@ -141,6 +148,70 @@ for (let round = 0; round < (textbook ? 3 : 2); round++) {
 		const dir = '[data-testid="outline-chip"]', map = '[data-testid="plan-chip"]', node = '[data-testid="plan-node-intro"]';
 		await page.waitForSelector(dir);
 		await delay(1800);
+		if (workspace) {
+			const pane = '[data-testid="section-tab"]';
+			const outline = 'aside[aria-label="学习目录"]';
+			const pdf = '[data-session-plugin-panel-expanded] .pdf-reader';
+			const tab = async title => {
+				await page.waitForFunction(name => [...document.querySelectorAll('[role="tab"]')].some(el => el.textContent.includes(name)), { timeout: 4600 }, title);
+				await page.evaluate(name => [...document.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes(name)).click(), title);
+			};
+			const visible = sel => page.waitForSelector(sel, {visible: true, timeout: 6000});
+			if (!round) {
+				await click(map);
+				await click(node);
+				await land("ten");
+				await click(dir);
+				await click(outline + ' [aria-label="固定目录"]');
+				await click('[data-testid="section-pin"]');
+				await visible(pane);
+				await page.waitForFunction(s => document.querySelector(s).innerText.includes("边界与能量"), {}, pane);
+				await shot("01-section");
+				await click('button[aria-label="PDF 阅读器"]');
+				await visible(pdf);
+				const fileInput = await page.waitForSelector(pdf + ' input[type=file]');
+				await fileInput.uploadFile(path.resolve("tests/fixtures/sample-3page.pdf"));
+				const num = pdf + ' input[aria-label="页码"]';
+				await page.waitForFunction(sel => !!document.querySelector(sel)?.value, {timeout: 10000}, num);
+				await page.$eval(num, el => { el.value="2"; el.dispatchEvent(new Event("change")); });
+				await visible(pdf + ' [data-page-number="2"] canvas');
+				await button("收起工具栏");
+				await tab("小节计划");
+				await visible(pane);
+				await tab("PDF");
+				await visible(pdf);
+				assert.equal(await page.$eval(num, el => el.value), "2");
+				await button("展开工具栏");
+				await shot("02-reader");
+				await click(map);
+				await click('[data-testid="plan-popup"] [data-page-widget-pin]');
+				await visible('[data-right-panel] [data-testid="plan-popup"]');
+				await page.select('select[aria-label="切换计划"]', await page.$eval('select[aria-label="切换计划"]', el=>el.options[el.options.length-1].value));
+				await click(node);
+				await land("nine");
+				const action = '[data-reading-key="nine-t0"]';
+				await page.$eval(action, el => el.closest(".lh-transcript-action-entry").querySelector('[data-testid="lesson-actions"]').click());
+				await visible('[role="dialog"][aria-label="讲解导航"]');
+				await button("在目录中显示");
+				await visible(outline);
+				await tab("小节计划");
+				await visible(pane);
+				console.log("Workspace: original plan, pinned directory, PDF page 2, tabs, archived node and lesson menu OK");
+			} else {
+				await visible(outline + '[data-fixed]');
+				await visible(pane);
+				assert.match(await page.$eval(pane, el => el.innerText), /边界与能量/);
+				await tab("PDF");
+				await visible(pdf);
+				await tab("小节计划");
+				await button("查看原文");
+				await land("sectionten");
+				console.log("Workspace: restart restored the session tabs and original section plan");
+			}
+			assert.equal(fs.readFileSync(file,"utf8"), before);
+			assert.deepEqual(writes, []);
+			continue;
+		}
 		if (round === 2) {
 			const { verifyLinks } = await import("./smoke-textbook-links.mjs");
 			await verifyLinks({ page, out, file, writes, land, shot, click, button, dir, restart: true });

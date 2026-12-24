@@ -19,7 +19,7 @@ const codecs = new Map([
 			if (!token(c?.id) || ids.has(c.id) || (c.current != null && !token(c.current)) ||
 				!Array.isArray(c.closed) || c.closed.length > 2000 || !c.closed.every(token)) throw new Error("Invalid folds.");
 			ids.add(c.id);
-			return { id: c.id, current: c.current ?? null, closed: [...new Set(c.closed)] };
+			return { id: c.id, current: c.current ?? null, closed: [...new Set(c.closed)], ...(c.pinned === true && { pinned: true }) };
 		});
 		return JSON.stringify({ version: 1, chats });
 	}],

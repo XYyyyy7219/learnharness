@@ -116,7 +116,7 @@ function Disclosure({ label, folded, toggle }: { label: string; folded: boolean;
 }
 export function OutlineTree({ nav, manage, edit, showPlan }: Props) {
 	const [folded, setFolded] = useState(() => initialFolds(document,nav.chatId,nav.outline.rows,nav.index.current));
-	const [menu, setMenu] = useState("");
+	const [menu, setMenu] = useState(nav.spot?.edit ?? "");
 	const [sectionMenu, setSectionMenu] = useState("");
 	const [rename, setRename] = useState("");
 	const [selected, setSelected] = useState<string[]>([]);

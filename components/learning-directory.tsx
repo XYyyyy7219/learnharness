@@ -1,16 +1,20 @@
 "use client";
 
-import { createContext, useContext, useImperativeHandle, type ReactNode, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { BookOpenText, Undo2, WaypointsIcon, X } from "lucide-react";
+import { createContext, useCallback, useContext, useImperativeHandle, type ReactNode, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Pin, PinOff, BookOpenText, Undo2, WaypointsIcon, X } from "lucide-react";
 import { accumulateOutline, indexLearning, lessonLabel, lessonKinds, type LessonKind, messageAnchorId, planBindings, resolvePassage, validOutline,
-	type LearningOutline, type OutlineEdit, type OutlineRow, type LhMessage, type Passage } from "@/src/core";
+	type PluginSurfaceTarget, type LearningOutline, type OutlineEdit, type OutlineRow, type LhMessage, type Passage } from "@/src/core";
 import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
 
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { cn } from "@/lib/utils";
 import { Hint } from "./ui/hint";
-import { latestTree, PlanPopup, type PopupMessage } from "./plan-block";
+import { latestTree, PlanPopup, SessionPlanPopup, type PopupMessage } from "./plan-block";
 
+import { useSessionPlanOpening } from "./session-plan-opening";
+import { directoryPinned, rememberPin } from "./outline-folds";
+import { EntryContext, useLessonWorkspace } from "./lesson-workspace";
+export { PassageAction } from "./lesson-workspace";
 import { capture } from "./reading-position";
 import { OutlineTree, kindNames } from "./outline-tree";
 import { PageLessons, useTextbookNavigation, type TextbookSurface } from "./textbook-navigation";
@@ -25,11 +29,26 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 	const [saved, setSaved] = useState(initial);
 	const outline = useMemo(() => accumulateOutline(saved, index), [saved, index]);
 	const [open, changeOpen] = useState(false);
+	const [pinned, setPinned] = useState(false);
+	const [spot, setSpot] = useState({ serial: 0, edit: "" });
+	const sidebar = useRef<HTMLElement>(null);
+	useEffect(() => {
+		if (messages && directoryPinned(document, chatId)) { setPinned(true); changeOpen(true); }
+	}, [chatId, !!messages]);
+	function pin(value: boolean) {
+		setPinned(value);
+		rememberPin(document, chatId, value);
+	}
+	const keepOpen = () => pinned && sidebar.current && getComputedStyle(sidebar.current).position !== "absolute";
 	const [stack, setStack] = useState<Stop[]>([]);
 	const [notice, setNotice] = useState("");
-	const textbook = useTextbookNavigation(chatId, surface, changeOpen, setNotice);
+	const changeForReader = useCallback((value: boolean) => {
+		if (value || !pinned || !sidebar.current || getComputedStyle(sidebar.current).position === "absolute") changeOpen(value);
+	}, [pinned]);
+	const textbook = useTextbookNavigation(chatId, surface, changeForReader, setNotice);
 	function setOpen(value: boolean) {
 		textbook.clear();
+		if (!value && pinned) pin(false);
 		changeOpen(value);
 	}
 	const cancel = useRef<() => void>(() => {});
@@ -74,7 +93,8 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 		const main = scroll.current?.scrollRef.current;
 		const from = main && mode === "jump" ? capture(main) : undefined;
 		closePlan();
-		setOpen(false);
+		if (!keepOpen()) changeOpen(false);
+		textbook.clear();
 		const start = performance.now();
 		let active: HTMLElement | undefined;
 		let retry = 0, clear = 0, firstArrival = 0;
@@ -141,7 +161,12 @@ function useLearningNavigation(chatId: string, messages: readonly LhMessage[] | 
 		{!open && back && currentTarget && <button type="button" className={chip} aria-label="返回当前学习位置" onClick={() => arrive({ key: currentTarget.partId, offset: 16 }, "current")}>回到当前</button>}
 		{!open && notice && <span role="status" className="absolute top-full right-2 z-20 rounded border bg-background p-2 text-xs">{notice}</span>}
 	</>;
-	return { chatId, open, setOpen, toolbar, canUndo, focus, setFocus, needsSave, targets, choices, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
+	function locateLink(id: string, edit: boolean) {
+		setFocus(id);
+		setSpot(prev => ({ serial: prev.serial + 1, edit: edit ? id : "" }));
+		setOpen(true);
+	}
+	return { chatId, open, setOpen, pin, pinned, sidebar, spot, locateLink, toolbar, canUndo, focus, setFocus, needsSave, targets, choices, controls, plan, nodeLink, follow, index, outline, save, saving, go, notice, selectArchive, textbook,
 		messages, showAnswer: (key: string) => arrive({ key, offset: 16 }, "jump"),
 		damaged: saved !== undefined && !validOutline(saved) };
 }
@@ -160,13 +185,18 @@ interface NavigationState {
 	teaching: boolean;
 	hasPlan: boolean;
 	planOpen: boolean;
-	setPlanOpen: React.Dispatch<React.SetStateAction<boolean>>;
+	setPlanOpen(value: boolean): void;
+	pageTarget?: PluginSurfaceTarget;
+	window: ReturnType<typeof useSessionPlanOpening>;
+	workspace: ReturnType<typeof useLessonWorkspace>;
 }
 const NavigationContext = createContext<NavigationState | null>(null);
 
 // Own interaction state below Chat. Only these three consumers redraw on a
 // toggle. The transcript, questions and plugin hosts retain their elements.
-export function NavigationProvider({ chatId, control, messages, canonical, initial, scroll, children, readerPanel, openTextbook }: TextbookSurface & {
+export function NavigationProvider({ chatId, control, messages, canonical, initial, scroll, children, readerPanel, openTextbook, pageTarget, sourceReady = true }: TextbookSurface & {
+	pageTarget?: PluginSurfaceTarget;
+	sourceReady?: boolean;
 	chatId: string;
 	control: RefObject<NavigationHandle | null>;
 	messages: readonly PopupMessage[];
@@ -175,24 +205,27 @@ export function NavigationProvider({ chatId, control, messages, canonical, initi
 	scroll: RefObject<SessionScrollContext | null>;
 	children: ReactNode;
 }) {
-	const [planOpen, setPlanOpen] = useState(false);
 	const hasPlan = useMemo(() => !!latestTree(messages), [messages]);
-	const closePlan = () => setPlanOpen(false);
+	const window = useSessionPlanOpening(pageTarget, hasPlan, sourceReady);
+	const planOpen = window.isOpen;
+	const closePlan = () => { if (!window.docked.current) window.close(); };
+	const setPlanOpen = (value: boolean) => value ? window.open() : window.close();
 	const navigation = useLearningNavigation(chatId, canonical, initial, scroll, closePlan, canonical ? { readerPanel, openTextbook } : {});
+	const workspace = useLessonWorkspace(navigation, pageTarget, openTextbook);
 	useImperativeHandle(control, () => ({
-		planOpen, closePlan,
+		get planOpen() { return planOpen && !window.docked.current; }, closePlan,
 		openPlan(markerId) {
 			navigation.selectArchive(markerId ? navigation.index.markers.get(markerId) : undefined);
 			setPlanOpen(true);
 		},
 	}));
-	return <NavigationContext.Provider value={{ navigation, messages, teaching: !!canonical, hasPlan, planOpen, setPlanOpen }}>
-		{children}
+	return <NavigationContext.Provider value={{ navigation, messages, teaching: !!canonical, hasPlan, planOpen, setPlanOpen, window, pageTarget, workspace }}>
+		<EntryContext.Provider value={workspace.entryContext}>{children}{workspace.panels}</EntryContext.Provider>
 	</NavigationContext.Provider>;
 }
 
 export function NavigationToolbar() {
-	const { navigation, teaching, hasPlan, planOpen, setPlanOpen } = useContext(NavigationContext)!;
+	const { navigation, teaching, hasPlan, planOpen, setPlanOpen, window } = useContext(NavigationContext)!;
 	return <>
 		{teaching && navigation.toolbar}
 		{hasPlan && (
@@ -204,7 +237,7 @@ export function NavigationToolbar() {
 					onClick={(e) => {
 						blurAfterPointerClick(e);
 						navigation.selectArchive(undefined);
-						setPlanOpen((open) => !open);
+						setPlanOpen(!planOpen || window.docked.current);
 					}}
 					className={cn(
 						"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
@@ -223,34 +256,38 @@ export function NavigationToolbar() {
 
 export function DirectoryPanel() {
 	const { navigation } = useContext(NavigationContext)!;
-	return navigation.open ? <LearningDirectory key={navigation.textbook.source ? "page" : "outline"} navigation={navigation} /> : null;
+	return navigation.open ? <LearningDirectory key={navigation.textbook.source ? "page" : "outline" + navigation.spot.serial} navigation={navigation} /> : null;
 }
 
 export function PlanPanel() {
-	const { navigation, planOpen, messages, setPlanOpen } = useContext(NavigationContext)!;
-	return planOpen ? <PlanPopup key={navigation.plan?.id} plans={navigation.index.plans}
-		choices={navigation.choices}
-		onChoose={(link, directory) => {
+	const { navigation, planOpen, messages, window, pageTarget } = useContext(NavigationContext)!;
+	if (!planOpen) return null;
+	const props: React.ComponentProps<typeof PlanPopup> = {
+		plans: navigation.index.plans,
+		choices: navigation.choices,
+		onChoose: (link, directory) => {
 			if (!directory) { navigation.go(link.target); return; }
-			navigation.setFocus(link.id);
-			setPlanOpen(false);
-			navigation.setOpen(true);
-		}}
-		focusNode={navigation.outline.rows.flatMap(r => r.links).find(l => l.id === navigation.focus && l.planId === navigation.plan?.id)?.nodeId}
-		onSelectPlan={navigation.selectArchive} messages={messages} onClose={() => setPlanOpen(false)}
-		activePlan={navigation.plan} nodeLink={navigation.nodeLink} onFollowNode={navigation.follow} /> : null;
+			if (!window.docked.current) window.close();
+			navigation.locateLink(link.id, false);
+		},
+		focusNode: navigation.outline.rows.flatMap(r => r.links).find(l => l.id === navigation.focus && l.planId === navigation.plan?.id)?.nodeId,
+		onSelectPlan: navigation.selectArchive, messages, onClose: window.close,
+		activePlan: navigation.plan, nodeLink: navigation.nodeLink, onFollowNode: navigation.follow,
+	};
+	return pageTarget ? <SessionPlanPopup {...props} pageTarget={pageTarget} restored={window.isRestored} onDockChange={window.onDockChange} />
+		: <PlanPopup key={navigation.plan?.id} {...props} />;
 }
 
 function LearningDirectory({ navigation: nav }: { navigation: DirectoryNavigation }) {
-	const { setPlanOpen } = useContext(NavigationContext)!;
+	const { setPlanOpen, workspace } = useContext(NavigationContext)!;
 	const [editorLink, setEditorLink] = useState<string>();
 	const [editing, setEditing] = useState<OutlineRow | "new">();
-	const [manage, setManage] = useState(false);
+	const [manage, setManage] = useState(!!nav.spot.edit);
 	const [evidence, setEvidence] = useState(false);
 	if (evidence && nav.messages) return <LearningEvidencePanel messages={nav.messages} nav={nav} back={() => setEvidence(false)} />;
-	return <aside aria-label="学习目录" className="absolute inset-y-0 left-0 z-20 flex w-[22rem] max-w-full flex-col border-r bg-background shadow-lg"
+	return <aside ref={nav.sidebar} aria-label="学习目录" data-fixed={nav.pinned || undefined} className="lh-outline-panel absolute inset-y-0 left-0 z-20 flex w-[22rem] max-w-full shrink-0 flex-col border-r bg-background shadow-lg"
 		onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); nav.setOpen(false); } }}>
-		<header className="flex items-center justify-between px-4 py-3">
+		<header className="flex flex-wrap items-center gap-1 px-2 py-2">
 			<h2 className="text-sm font-semibold">{nav.textbook.source ? "本页讲解" : "学习目录"}</h2>
 			{nav.textbook.source && <button type="button" className={action + " ml-auto"} onClick={nav.textbook.clear}>返回目录</button>}
 			{!nav.textbook.source && !editing && !manage && <button type="button" className={action + " text-primary"} data-testid="evidence-chip"
@@ -259,15 +296,21 @@ function LearningDirectory({ navigation: nav }: { navigation: DirectoryNavigatio
 				<button type="button" className={action} onClick={() => setEditing("new")}>补建</button>
 				<button type="button" className={action} onClick={() => setManage(!manage)}>{manage ? "完成" : "编辑"}</button>
 			</div>}
+			<button type="button" className={action} aria-pressed={nav.pinned} title={nav.pinned ? "取消固定目录" : "固定目录"} aria-label="固定目录" onClick={() => nav.pin(!nav.pinned)}>
+				{nav.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+			</button>
 			<button type="button" className={action} aria-label="关闭目录" onClick={() => nav.setOpen(false)}><X className="size-4" /></button>
 		</header>
+		{workspace.current && !editing && !manage && !nav.textbook.source && <button type="button" data-testid="section-pin" className="mx-2 mb-2 flex items-center gap-2 rounded-lg bg-primary/5 px-3 py-2 text-left text-xs text-primary hover:bg-primary/10" onClick={() => workspace.openSection()}>
+			<BookOpenText className="size-4 shrink-0" /><span className="truncate">小节计划 · {workspace.current.title}</span>
+		</button>}
 		<div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 text-sm">
 			{nav.damaged && <p role="alert">目录数据异常，仅显示可核实的记录。</p>}
 			{nav.textbook.source ? <PageLessons source={nav.textbook.source} outline={nav.outline} index={nav.index} actions={nav} back={nav.textbook.clear} />
 				: editing ? <OutlineEditor nav={nav} row={editing === "new" ? undefined : editing} initialLink={editorLink}
 					close={() => { setEditing(undefined); setEditorLink(undefined); }} />
 				: <OutlineTree nav={nav} manage={manage} edit={(row, id) => { setEditorLink(id); setEditing(row); }}
-					showPlan={link => { nav.selectArchive(link.planId); nav.setFocus(link.id); nav.setOpen(false); setPlanOpen(true); }} />}
+					showPlan={link => { nav.selectArchive(link.planId); nav.setFocus(link.id); if (!nav.pinned) nav.setOpen(false); setPlanOpen(true); }} />}
 		</div>
 		{nav.notice && <p role="status" className="p-2 text-xs">{nav.notice}</p>}
 		<footer className="flex flex-wrap justify-between border-t p-2">{nav.controls}</footer>

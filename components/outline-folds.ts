@@ -1,7 +1,7 @@
 import { uiPreference } from "./ui-preferences";
 import { chapterScope, type OutlineRow } from "@/src/core";
 
-type Entry = {id: string; current: string | null; closed: string[]};
+type Entry = {pinned?: boolean; id: string; current: string | null; closed: string[]};
 function read(doc: Document): Entry[] {
 	const raw = uiPreference(doc,"lh:outline-folds").read();
 	if (!raw) return [];
@@ -29,11 +29,22 @@ export function initialFolds(doc: Document, id: string, rows: OutlineRow[], curr
 	} catch { return new Set<string>(); }
 }
 
+export function directoryPinned(doc: Document, id: string) {
+	try { return read(doc).find(entry => entry.id === id)?.pinned === true; } catch { return false; }
+}
+
+export function rememberPin(doc: Document, id: string, pinned: boolean) {
+	try {
+		const prior = read(doc).find(entry => entry.id === id);
+		saveFolds(doc, id, new Set(prior?.closed), prior?.current ?? undefined, pinned);
+	} catch { /* damaged preferences are read-only */ }
+}
+
 // Read the host's latest snapshot before editing this chat. Never persist chat
 // content. Older desktop builds ignore this isolated, bounded preference file.
-export function saveFolds(doc: Document, id: string, folded: Set<string>, current?: string) {
+export function saveFolds(doc: Document, id: string, folded: Set<string>, current?: string, pinned = directoryPinned(doc,id)) {
 	try {
-		const next = { id, current: current ?? null, closed: [...folded].slice(-2000) };
+		const next = { id, ...(pinned && { pinned }), current: current ?? null, closed: [...folded].slice(-2000) };
 		const chats = [next,...read(doc).filter(e=>e.id!==id)].slice(0,128);
 		const encoded = () => JSON.stringify({version:1,chats});
 		while (chats.length > 1 && encoded().length > 220000) chats.pop();
