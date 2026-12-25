@@ -121,7 +121,7 @@ import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, 
 import { historicalProse, isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote, TranscriptWorkingNote } from "./transcript-entry";
-import { TRANSCRIPT_QUIET_ACTION_INK, TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
+import { TRANSCRIPT_QUIET_ACTION_INK, TranscriptEntryActions, setTranscriptGutter, transcriptActionAnchor } from "./transcript-entry-actions";
 import { transcriptEntryIdentity } from "./transcript-entry-identity";
 import { useDemoTranscriptRows, useRestoredDemoPanels } from "./demo-transcript";
 import type { TranscriptEntryDescriptor, TranscriptPluginActionScope } from "./transcript-plugin-entry-actions";
@@ -1918,7 +1918,7 @@ export function Chat({
 			}
 			case "data-plan-block":
 				// A frozen snapshot — rendered as carried, never re-derived.
-				return entry(<PlanBlock data={part.data as PlanBlockData} onOpen={() => navigationRef.current?.openPlan(part.id)} />, "block", "plan");
+				return entry(<PlanBlock data={part.data as PlanBlockData} historical={historical} onOpen={() => navigationRef.current?.openPlan(part.id)} />, "block", "plan");
 			case "tool-quiz":
 			case "tool-probe":
 			case "tool-ask_user_question":
@@ -3014,11 +3014,7 @@ export function DockOverlay({
 		// If a cap leaves space outside the column, center in its padding
 		// alone. Otherwise include the native allowance in the right margin.
 		const margin = column.offsetWidth >= scroller.clientWidth ? inset : 0;
-		// CSS already falls back to zero. Setting an inherited variable on
-		// mount would recalculate styles for the entire formula tree.
-		if (margin) column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
-		else column.style.removeProperty("--lh-transcript-native-margin");
-		column.toggleAttribute("data-native-margin", margin > 0);
+		setTranscriptGutter(column, margin);
 	}, [scrollRef]);
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);

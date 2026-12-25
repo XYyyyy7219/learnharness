@@ -49,8 +49,8 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 		return el;
 	} });
 	let visible = false;
-	function Harness({ data }: { data: typeof plan }) {
-		const { layout, probe } = usePlanLayout(data);
+	function Harness({ data, near = true }: { data: typeof plan; near?: boolean }) {
+		const { layout, probe } = usePlanLayout(data, near);
 		return <div data-width={layout.nodeW.get("a")} data-font={layout.fontSize}>
 			<svg>
 				<text ref={element => {
@@ -78,6 +78,12 @@ test("real-font plan measurement follows geometry, font and visibility changes, 
 		for (const callback of pending) callback(0);
 	});
 	try {
+		visible = true;
+		await act(async () => { root.render(<Harness data={plan} near={false} />); });
+		await flushFrames();
+		assert.ok(rootEl.firstElementChild!.getAttribute("data-width"), "the estimated chart remains addressable");
+		assert.equal(measures, 0, "a distant historical chart does not probe SVG text");
+		visible = false;
 		await render(plan);
 		await flushFrames();
 		assert.equal(measures, 0, "keep the estimated layout while hidden");

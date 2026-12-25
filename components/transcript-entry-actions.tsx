@@ -11,6 +11,20 @@ type Action = { key: number; button: HTMLButtonElement; label: string; disabled:
 export type DockOnlyTranscriptAction = { id: string; open: (anchor: HTMLButtonElement) => void };
 export const TRANSCRIPT_QUIET_ACTION_INK = "text-muted-foreground/40 hover:text-muted-foreground focus-visible:text-foreground";
 const NO_OVERFLOW: Action[] = [];
+const nativeMargin = "--lh-transcript-native-margin";
+
+/** The gutter only positions row buttons. An inherited custom property on
+ * the transcript itself invalidates every descendant, including KaTeX. */
+export function setTranscriptGutter(column: HTMLElement, inset: number) {
+	const value = inset > 0 ? `${inset}px` : null;
+	if (column.getAttribute("data-native-margin") === value) return;
+	if (value) column.setAttribute("data-native-margin", value);
+	else column.removeAttribute("data-native-margin");
+	for (const rail of column.querySelectorAll<HTMLElement>(".lh-transcript-action-rail")) {
+		rail.style.setProperty(nativeMargin, value);
+	}
+}
+
 const overflowInvocations = new WeakMap<HTMLButtonElement, (origin: HTMLButtonElement, anchor: HTMLButtonElement) => boolean>();
 
 /** Plugin buttons reach admission with the actual menu item, not an event
@@ -49,6 +63,9 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 
 	useLayoutEffect(() => {
 		const frame = rail.current, actions = stack.current;
+		// New streaming or plugin controls can mount between width changes.
+		const margin = frame?.closest(".lh-transcript-column")?.getAttribute("data-native-margin");
+		if (margin) frame?.style.setProperty(nativeMargin, margin);
 		if (!frame || !actions || !interactions || typeof ResizeObserver === "undefined") return;
 		const doc = frame.ownerDocument;
 		const column = dockNeighborId ? frame.closest("[data-session-find-root]") : null;
@@ -108,7 +125,9 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 			if (beforePaint && modeChanges) flushSync(update);
 			else update();
 		};
-		measure(false);
+		// ResizeObserver delivers its initial measurement before paint.
+		// Don't force synchronous layout through every offscreen history row.
+		if (dockButton || !frame.closest("[data-older-transcript-row]")) measure(false);
 		const resize = new ResizeObserver(() => measure(true));
 		resize.observe(frame);
 		resize.observe(actions);

@@ -9,6 +9,7 @@ import { Chat } from "../components/chat.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity.ts";
 import { readTranscriptEntryText } from "../components/transcript-entry-text.ts";
+import { setTranscriptGutter } from "../components/transcript-entry-actions.tsx";
 import { compactionCutIndex, KEEP_RECENT_TOKENS, newCompactionMarker } from "../src/core/compaction.ts";
 import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { dismissAppends, inputAppends } from "../src/core/input-events.ts";
@@ -19,6 +20,20 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import type { PluginTranscriptEntry, PluginTranscriptEntryActionContext, PluginTranscriptEntryActionRegistration } from "../src/core/plugins.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 import { parseHTML } from "linkedom";
+
+test("scrollbar width changes apply only to the current transcript's action rails", () => {
+	const { document } = parseHTML('<main><div class="lh-transcript-action-rail"></div><article>Math</article><div class="lh-transcript-action-rail"></div></main><div class="lh-transcript-action-rail"></div>');
+	const column = document.querySelector("main")!;
+	const rails = Array.from(document.querySelectorAll<HTMLElement>(".lh-transcript-action-rail"));
+	const prop = "--lh-transcript-native-margin";
+	setTranscriptGutter(column, 10);
+	assert.equal(column.getAttribute("data-native-margin"), "10px");
+	assert.ok(!column.style.getPropertyValue(prop));
+	assert.deepEqual(rails.map(rail => rail.style.getPropertyValue(prop) || ""), ["10px", "10px", ""]);
+	setTranscriptGutter(column, 0);
+	assert.ok(!column.hasAttribute("data-native-margin"));
+	assert.ok(rails.every(rail => !rail.style.getPropertyValue(prop)));
+});
 
 const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const call = (name: string, args: ToolCall["arguments"] = {}) => ({ type: "toolCall" as const, id: "duplicate", name, arguments: args });

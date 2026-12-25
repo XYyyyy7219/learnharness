@@ -86,7 +86,9 @@ describe("blocks start at their Start expanded setting", () => {
 		for (const [setting, open] of [[undefined, false], [{ why: false }, false], [{ why: true }, true]] as const) {
 			const html = ssr(setting, <AnsweredCard answer={quizAnswer("Mercury orbits innermost.")} />);
 			assert.equal(html.includes("Mercury orbits innermost."), open, JSON.stringify(setting));
-			assert.equal(html.includes("Hide why"), open);
+			const trigger = parseHTML(html).document.querySelector('[data-testid="tucked-explanation"] > button');
+			assert.equal(trigger?.getAttribute("aria-expanded"), String(open));
+			assert.equal(trigger?.textContent, open ? "收起原因" : "原因");
 		}
 	});
 
@@ -95,7 +97,7 @@ describe("blocks start at their Start expanded setting", () => {
 			for (const [setting, open] of [[undefined, false], [{ why: false }, false], [{ why: true }, true]] as const) {
 				const html = ssr(setting, <AnsweredCard answer={freeRecallAnswer(tool)} />);
 				const trigger = parseHTML(html).document.querySelector('[data-testid="tucked-answer"] > button');
-				assert.equal(trigger?.textContent, open ? "Hide answer" : "Answer");
+				assert.equal(trigger?.textContent, open ? "收起参考答案" : "参考答案");
 				assert.equal(trigger?.getAttribute("aria-expanded"), String(open));
 				assert.equal(/<strong[^>]*>reference<\/strong>/.test(html), open, "the committed answer renders Markdown only when open");
 				assert.ok(html.includes("My explanation."), "the learner's answer stays visible");
@@ -188,8 +190,10 @@ describe("keyboard toggles and setting changes", () => {
 		const open = () => [0, 1].map((i) => view.host.querySelector(`[data-testid="r${i}"]`)!.getAttribute("aria-expanded") === "true");
 		try {
 			assert.deepEqual(open(), [false, false]);
+			assert.equal(view.host.querySelectorAll('[data-slot="collapsible-content"]').length, 0);
 			await keyboardToggle("agentThinking");
 			assert.deepEqual(open(), [true, true]);
+			assert.equal(view.host.querySelectorAll('[data-slot="collapsible-content"]').length, 2);
 			await act(async () => view.host.querySelector<HTMLButtonElement>('[data-testid="r0"]')!.click());
 			assert.deepEqual(open(), [false, true]);
 		} finally {

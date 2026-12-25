@@ -16,6 +16,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useState,
 } from "react";
 import { Streamdown } from "streamdown";
 
@@ -152,19 +153,29 @@ function ReasoningMarkdown({ children, streaming }: { children: string; streamin
 }
 
 export const ReasoningContent = memo(
-  ({ className, children, ...props }: ReasoningContentProps) => (
-    <CollapsibleContent
-      className={cn(
-        "mt-4 text-sm [&>*+*]:mt-3",
-        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-(--lh-transcript-quiet) outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
-        className
-      )}
-      {...props}
-    >
-      {typeof children === "string" ? <ReasoningMarkdown>{children}</ReasoningMarkdown> :
-        children.map(segment => <ReasoningMarkdown key={segment.key} streaming={segment.streaming}>{segment.text}</ReasoningMarkdown>)}
-    </CollapsibleContent>
-  )
+  ({ className, children, ...props }: ReasoningContentProps) => {
+    // Radix reads animation styles when content mounts, even when closed.
+    // Mount on the first opening, then keep its exit animation lifecycle.
+    const { isOpen } = useReasoning();
+    const [mounted, setMounted] = useState(isOpen);
+    if (!mounted) {
+      if (!isOpen) return null;
+      setMounted(true);
+    }
+    return (
+      <CollapsibleContent
+        className={cn(
+          "mt-4 text-sm [&>*+*]:mt-3",
+          "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-(--lh-transcript-quiet) outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
+          className
+        )}
+        {...props}
+      >
+        {typeof children === "string" ? <ReasoningMarkdown>{children}</ReasoningMarkdown> :
+          children.map(segment => <ReasoningMarkdown key={segment.key} streaming={segment.streaming}>{segment.text}</ReasoningMarkdown>)}
+      </CollapsibleContent>
+    );
+  }
 );
 
 Reasoning.displayName = "Reasoning";

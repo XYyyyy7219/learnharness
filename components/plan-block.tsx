@@ -194,7 +194,7 @@ const NO_EDGES: ReadonlyArray<{ from: string; to: string }> = [];
  * Does NOT measure while the diagram has no layout box (an ancestor with
  * display:none reads 0 widths); the chart layout stays until it shows.
  */
-export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: ReadonlyArray<{ from: string; to: string }> } | null) {
+export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: ReadonlyArray<{ from: string; to: string }> } | null, measureLabels = true) {
 	// Canonical reads can recreate the same plan, and status changes do not
 	// move its boxes. Key the chart and real-font probe on ordered geometry
 	// inputs, not the identities of the record's arrays or view objects.
@@ -212,6 +212,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 	const chart = useMemo(() => blockLayout(nodes, edges, chartMeasure), [nodes, edges]);
 	const [measured, setMeasured] = useState<{ nodes: typeof nodes; edges: typeof edges; layout: PlanLayout } | null>(null);
 	useLayoutEffect(() => {
+		if (!measureLabels) return;
 		const watch = sentinel.current;
 		const el = measurer.current;
 		const box = breaker.current;
@@ -254,7 +255,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 			fonts?.removeEventListener("loadingdone", remeasure);
 			observer?.disconnect();
 		};
-	}, [nodes, edges, fontFamily]);
+	}, [nodes, edges, fontFamily, measureLabels]);
 	const layout = measured && measured.nodes === nodes && measured.edges === edges ? measured.layout : chart;
 	const probe: PlanProbe = { sentinel, measurer, breaker };
 	return { layout, probe };
@@ -536,15 +537,33 @@ export function PlanDiagram({
  * fragments are retired — position derives live in the popup and the
  * future DAG window).
  */
-export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () => void }) {
+export function PlanBlock({ data, onOpen, historical = false }: { data: PlanBlockData; onOpen: () => void; historical?: boolean }) {
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const statusMap = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.status] as const)), [data]);
 	const statusOf = (id: string): PlanNodeStatus => statusMap.get(id) ?? "upcoming";
-	const plan = usePlanLayout(data);
+	// Leave the full chart, links and accessible labels in the document. Only
+	// the SVG font probes need to wait until a previous plan is near the reader.
+	const button = useRef<HTMLButtonElement>(null);
+	const [visited, setVisited] = useState(!historical);
+	const wait = historical && !visited && typeof IntersectionObserver !== "undefined";
+	const plan = usePlanLayout(data, !wait);
+	useLayoutEffect(() => {
+		const target = button.current;
+		if (!wait || !target) return;
+		let active = true;
+		const observer = new IntersectionObserver(entries => {
+			if (!active || !entries.some(entry => entry.isIntersecting)) return;
+			observer.disconnect();
+			setVisited(true);
+		}, { rootMargin: "900px 0px" });
+		observer.observe(target);
+		return () => { active = false; observer.disconnect(); };
+	}, [wait]);
 	const { appearance } = useAppearance();
 	return (
 		<Hint label="打开完整计划" side="bottom">
-<button
+		<button
+			ref={button}
 			type="button"
 			data-testid="plan-block-full"
 			aria-label="打开完整计划"
