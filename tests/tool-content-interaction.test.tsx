@@ -30,7 +30,7 @@ test("actual select → submit → saved result → historical Why uses source d
 		assert.ok(choice);
 		await act(async () => choice.click());
 		assert.equal(choice.getAttribute("aria-checked"), "true");
-		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		const submit = host.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
 		assert.equal(submit.disabled, false);
 		// linkedom does not implement the browser's default button→form
 		// action; dispatch its native submit event through React instead.
@@ -46,7 +46,7 @@ test("actual select → submit → saved result → historical Why uses source d
 		assert.equal(persisted.details.explanation, explanation);
 		const saved = structuredClone(persisted.details);
 		await act(async () => root.render(<AnsweredCard answer={persisted.details} input={input} />));
-		const why = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Why")!;
+		const why = host.querySelector<HTMLButtonElement>('[data-testid="tucked-explanation"] button[aria-expanded]')!;
 		await act(async () => why.click());
 		assert.equal(katexMatrixRows(host), 4, "question and revealed explanation retain their rows");
 		const paragraphs = host.querySelectorAll('[data-testid="tucked-explanation"] p');
@@ -73,7 +73,7 @@ test("half-open quiz option survives pending, selection, saving and the answered
 		const choice = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.querySelector(".lh-prose")?.textContent === label);
 		assert.ok(choice, "the original interval text is visible before submission");
 		await act(async () => choice.click());
-		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		const submit = host.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
 		assert.equal(submit.disabled, false);
 		await act(async () => submit.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		assert.ok(answer);

@@ -53,6 +53,32 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 	}
 }
 
+test("switching sessions defers both recent historical lessons but reveals the requested one and keeps the active turn ready", async () => {
+	const saved = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
+	// No intersection notifications: simulate two formula-heavy replies outside the viewport.
+	Object.assign(globalThis, { IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const messages = ["first", "previous", "current"].flatMap((id, i): LhMessage[] => [
+		{ id: "ask-" + id, role: "user", timestamp: i + 1, content: "Question " + id },
+		{ ...fauxAssistantMessage([fauxThinking("Plan"), fauxText("Answer " + id + " $x^2$")]), id },
+	]);
+	try {
+		await withStreamingTranscript(messages, async document => {
+			const passage = (id: string) => document.querySelector<HTMLElement>(`[data-source-message-id="${id}"].lh-source-passage`)!;
+			assert.ok(passage("current").querySelector(".katex"));
+			assert.ok(passage("first").querySelector("[data-pending-passage]"));
+			const previous = passage("previous");
+			assert.ok(previous.querySelector("[data-pending-passage]"));
+			await act(async () => { previous.dispatchEvent(new document.defaultView!.Event("lh:reveal-passage")); });
+			assert.equal(passage("previous"), previous);
+			assert.ok(previous.querySelector(".katex"));
+			assert.ok(passage("first").querySelector("[data-pending-passage]"));
+		}, undefined, { inFlight: false });
+	} finally {
+		if (saved) Object.defineProperty(globalThis, "IntersectionObserver", saved);
+		else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+	}
+});
+
 test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
 	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
 	await withStreamingTranscript([previous], async (document, emit) => {

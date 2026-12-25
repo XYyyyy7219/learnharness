@@ -2041,6 +2041,9 @@ export function Chat({
 		const mi = index ?? -1;
 		const key = transcriptIds.group(m, mi);
 		const older = mi >= 0 && mi < newestTurnFrom ? "" : undefined;
+		// Retain the shells of the four most recent history rows, not their
+		// rendered Markdown. Even one older lesson can contain hundreds of
+		// formulae. TranscriptPassage reveals it on intersection or navigation.
 		const prose = messages.length >= 128 && mi >= 0 && mi < newestTurnFrom - 4 ? historicalProse(m, activeMarkdownPartId) : undefined;
 		if (m.role !== "user") {
 			// Teaching first begins at the node-tagged quiz's provider step,
@@ -2048,7 +2051,7 @@ export function Chat({
 			const teach = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
 				? teachStepIndex(m.parts) : null;
 			return {
-				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key, mi >= 0 && mi < newestTurnFrom - 4, !!prose),
+				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key, older !== undefined, !!prose),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
 					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
@@ -3011,7 +3014,10 @@ export function DockOverlay({
 		// If a cap leaves space outside the column, center in its padding
 		// alone. Otherwise include the native allowance in the right margin.
 		const margin = column.offsetWidth >= scroller.clientWidth ? inset : 0;
-		column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
+		// CSS already falls back to zero. Setting an inherited variable on
+		// mount would recalculate styles for the entire formula tree.
+		if (margin) column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
+		else column.style.removeProperty("--lh-transcript-native-margin");
 		column.toggleAttribute("data-native-margin", margin > 0);
 	}, [scrollRef]);
 	const stateKey = dockStateKey(mode, ownsDock, expanded);

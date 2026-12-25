@@ -29,7 +29,9 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 
 	const measure = useCallback(() => {
 		const el = ref.current;
-		if (!el) return;
+		// Reading scrollHeight through a closed tool trace forces Chromium
+		// to lay out its hidden payload on every session mount.
+		if (!el || el.closest("details:not([open])")) return;
 		const { scrollHeight, clientHeight, scrollTop } = el;
 		if (scrollHeight <= clientHeight + 1) { setThumb(null); return; }
 		const height = Math.max(MIN_THUMB, (clientHeight * clientHeight) / scrollHeight);
@@ -50,8 +52,10 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 		observeChildren();
 		const mutations = new MutationObserver(() => { observeChildren(); measure(); });
 		mutations.observe(el, { childList: true, subtree: true });
+		const disclosure = el.closest("details");
+		disclosure?.addEventListener("toggle", measure);
 		measure();
-		return () => { resize.disconnect(); mutations.disconnect(); };
+		return () => { disclosure?.removeEventListener("toggle", measure); resize.disconnect(); mutations.disconnect(); };
 	}, [ref, measure]);
 
 	useEffect(() => () => { if (linger.current) clearTimeout(linger.current); }, []);

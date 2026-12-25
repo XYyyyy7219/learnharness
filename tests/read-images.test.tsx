@@ -160,6 +160,14 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 	const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	const restoreDom = installModalDom(dom);
+	const measured: Element[] = [];
+	const previousHeight = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, "scrollHeight");
+	Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
+		configurable: true, get(this: HTMLElement) {
+			if (this.hasAttribute("data-tool-payload")) measured.push(this);
+			return 0;
+		},
+	});
 	const root = createRoot(document.getElementById("root")!);
 	const otherCall = assistant("other", block("read2", "read", "missing/fixtures/neighbor.gif"));
 	const records = [call, { ...result, content: [...content, gif] }, otherCall, { ...result, id: "other-result", toolCallId: "read2", content: [gif] }];
@@ -204,7 +212,9 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 		assert.ok(read && neighbor);
 		assert.equal(document.querySelectorAll("img").length, 0);
 		assert.doesNotMatch(document.body.innerHTML, /base64,/);
+		assert.equal(measured.length, 0, "a closed tool trace must not force layout on session mount");
 		await toggle(read, true);
+		assert.ok(measured.length > 0 && measured.every(node => read.contains(node)), "only the opened trace gets measured");
 		assert.equal(read.querySelectorAll("img").length, 2);
 		assert.equal(read.querySelectorAll("details").length, 0);
 		assert.equal(neighbor.querySelector("img"), null);
@@ -263,6 +273,8 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 		assert.equal(neighbor.querySelector("img"), null, "failed decode leaves no broken thumbnail control");
 	} finally {
 		await act(async () => root.unmount());
+		if (previousHeight) Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", previousHeight);
+		else Reflect.deleteProperty(dom.window.HTMLElement.prototype, "scrollHeight");
 		restoreDom();
 		for (const [key, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
